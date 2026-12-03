@@ -22,6 +22,7 @@ namespace Derafsh.Client
 #endif
             FragmentCheck.IsChecked = SessionConfig.FragmentTls;
             ReportsCheck.IsChecked = CommunityReports.Enabled;
+            CleanIpEntry.Text = SessionConfig.CleanIp;
             AppsList.ItemsSource = _appRows;
             (AppBypass.OnlySelected ? OnlyAppsMode : AllAppsMode).IsChecked = true;
             UpdateAppsHint();
@@ -31,6 +32,31 @@ namespace Derafsh.Client
         private void OnIranDirectLabelTapped(object sender, TappedEventArgs e) => IranDirectCheck.IsChecked = !IranDirectCheck.IsChecked;
         private void OnFragmentLabelTapped(object sender, TappedEventArgs e) => FragmentCheck.IsChecked = !FragmentCheck.IsChecked;
         private void OnReportsLabelTapped(object sender, TappedEventArgs e) => ReportsCheck.IsChecked = !ReportsCheck.IsChecked;
+
+        // آی‌پی تمیز کلودفلر (ConfigService.CleanIp): فقط IP خود کلودفلر قبوله. کانفیگ‌های پشت کلودفلر از نو تست می‌شن، و اگه
+        // همین الان به یکی‌شون وصلیم، اتصال با آی‌پی تازه
+        private void OnCleanIpSaveClicked(object sender, EventArgs e)
+        {
+            string text = (CleanIpEntry.Text ?? "").Trim();
+            if (text.Length > 0 && !(System.Net.IPAddress.TryParse(text, out var ip) && Services.ConfigService.IsCloudflareIp(ip)))
+            {
+                CleanIpHint.Text = $"«{text}» آی‌پی کلودفلر نیست. یک آی‌پی از رنج‌های کلودفلر بنویسید، مثلاً 104.18.12.34؛ ذخیره نشد.";
+                return;
+            }
+            if (text == SessionConfig.CleanIp) { CleanIpHint.Text = text.Length == 0 ? "آی‌پی تمیزی تنظیم نشده است." : $"آی‌پی {text} از قبل ذخیره شده است."; return; }
+            SessionConfig.CleanIp = text;
+            SessionConfig.LoadCdnDomains();
+            var cloud = _configService.ParseFile(CloudPath, false).Select(s => s.Config).Distinct()
+                                      .Concat(PersonalServers(new()).Select(s => s.Config))
+                                      .Where(Services.ConfigService.GoesThroughCloudflare).ToList();
+            foreach (var c in cloud) _pingCache.Remove(c);
+            CleanIpHint.Text = text.Length == 0
+                ? "آی‌پی تمیز برداشته شد؛ هر کانفیگ از آدرس خودش وصل می‌شود."
+                : $"ذخیره شد. {Fa(cloud.Count)} کانفیگ پشت کلودفلر از این به بعد از {text} وصل می‌شوند و از نو تست می‌شوند.";
+            LoadConfigs();
+            if (!_discovering && !_isUpdating) _ = DiscoverAsync(fresh: false);
+            if (isConnected && _currentServer != null && Services.ConfigService.GoesThroughCloudflare(CurrentLink() ?? "")) _ = ApplyRoutingChangeAsync();
+        }
 
         // گزارش ناشناس نتیجه‌ی تست‌ها (CommunityReports)؛ خاموش کردنش گزارش‌های فرستاده‌نشده رو هم پاک می‌کنه
         private void OnReportsChanged(object sender, CheckedChangedEventArgs e)

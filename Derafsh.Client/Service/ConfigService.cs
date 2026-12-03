@@ -90,6 +90,77 @@ namespace Derafsh.Client.Services
         // نمی‌تونه ساختار کانفیگ رو عوض کنه (مثلاً یه inbound اضافه باز کنه)
         // IPهای ایران (از geoip.dat خود xray، فقط IPv4؛ Resources/Raw/iran_ip.txt). صفحه‌ی اصلی یه بار پرش می‌کنه.
         public static IReadOnlyList<string> IranIpRanges { get; set; } = Array.Empty<string>();
+
+        // ---------- آی‌پی تمیز کلودفلر ----------
+        // کانفیگ‌هایی که از کلودفلر رد می‌شن (ws، httpupgrade، xhttp، grpc؛ نه Reality) و ورودی‌شون کلودفلره، به‌جای آدرس خودشون
+        // به این IP وصل می‌شن. اسم سایت (SNI و Host) همون می‌مونه و کلودفلر از روی همون به سرور اصلی می‌رسونه؛ پس IP خروجی
+        // (اونی که سایت‌ها می‌بینن) عوض نمی‌شه، فقط راه رسیدن به کلودفلر. گزارش‌های ۱.۱۲ (۲۹ نوامبر تا ۳ دسامبر ۲۰۲۶):
+        // کانفیگ‌های پشت کلودفلر روی ایرانسل ۵٫۵٪ جواب دادن در برابر ۱۲٪ بقیه، احتمالاً چون IPهای معمول کلودفلر بسته‌ان؛ با IPی
+        // که کاربر می‌دونه روی اینترنتش بازه (پیشنهاد یه کاربر شاتل، ۲ دسامبر) دوباره کار می‌کنن. SessionConfig تنظیمش می‌کنه.
+        public static string? CleanIp { get; set; }
+        // دامنه‌هایی که جمع‌آوری (روی گیت‌هاب، با DNS درست) دیده پشت کلودفلرن؛ derafsh_networks.json، کلید «cdn»
+        public static IReadOnlySet<string> CdnDomains { get; set; } = new HashSet<string>();
+
+        // https://www.cloudflare.com/ips/
+        private static readonly string[] CloudflareRanges =
+        {
+            "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18", "108.162.192.0/18",
+            "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+            "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+            "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32",
+        };
+
+        public static bool IsCloudflareIp(System.Net.IPAddress ip) => CloudflareRanges.Any(r => InRange(ip, r));
+
+        private static bool InRange(System.Net.IPAddress ip, string cidr)
+        {
+            var parts = cidr.Split('/');
+            var net = System.Net.IPAddress.Parse(parts[0]);
+            if (net.AddressFamily != ip.AddressFamily) return false;
+            byte[] a = ip.GetAddressBytes(), b = net.GetAddressBytes();
+            int bits = int.Parse(parts[1]);
+            for (int i = 0; i < a.Length && bits > 0; i++, bits -= 8)
+            {
+                int mask = bits >= 8 ? 0xFF : (0xFF << (8 - bits)) & 0xFF;
+                if ((a[i] & mask) != (b[i] & mask)) return false;
+            }
+            return true;
+        }
+
+        // کانفیگی که از کلودفلر رد می‌شه (آی‌پی تمیز روش اعمال می‌شه)
+        public static bool GoesThroughCloudflare(string link)
+        {
+            try { return CloudflareTarget(Outbound(link.Split('#')[0].Trim())) != null; }
+            catch { return false; }
+        }
+
+        // سرور مقصد (vnext یا servers) اگه این کانفیگ از کلودفلر رد می‌شه؛ وگرنه null
+        private static JsonObject? CloudflareTarget(JsonObject outbound)
+        {
+            var stream = outbound["streamSettings"] as JsonObject;
+            if ((string?)stream?["network"] is not ("ws" or "httpupgrade" or "xhttp" or "grpc") || (string?)stream?["security"] == "reality")
+                return null;
+            var settings = outbound["settings"] as JsonObject;
+            var target = settings?["vnext"]?[0] as JsonObject ?? settings?["servers"]?[0] as JsonObject;
+            string address = ((string?)target?["address"] ?? "").Trim('[', ']').ToLowerInvariant();
+            if (address.Length == 0) return null;
+            bool cloudflare = System.Net.IPAddress.TryParse(address, out var ip) ? IsCloudflareIp(ip) : CdnDomains.Contains(address);
+            return cloudflare ? target : null;
+        }
+
+        private static JsonObject Outbound(string link)
+        {
+            string protocol = link.Contains("://") ? link[..link.IndexOf("://")] : "";
+            return protocol switch
+            {
+                "vless" => Vless(link),
+                "vmess" => Vmess(link),
+                "ss" => Shadowsocks(link),
+                "trojan" => Trojan(link),
+                "hysteria2" => Hysteria2(link),
+                _ => throw new FormatException($"Unsupported protocol: {protocol}"),
+            };
+        }
         private static readonly string[] PrivateRanges = { "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "fc00::/7", "fe80::/10" };
 
         // iranDirect: سایت‌های ایرانی (دامنه‌ی .ir و IPهای ایران) بدون VPN، با اینترنت خود دستگاه. بانک‌ها و درگاه پرداخت
@@ -100,17 +171,8 @@ namespace Derafsh.Client.Services
             if (string.IsNullOrEmpty(link)) throw new FormatException("Link empty");
             link = link.Trim();
             if (link.Contains('#')) link = link[..link.IndexOf('#')];
-            string protocol = link.Contains("://") ? link[..link.IndexOf("://")] : "";
-
-            JsonObject outbound = protocol switch
-            {
-                "vless" => Vless(link),
-                "vmess" => Vmess(link),
-                "ss" => Shadowsocks(link),
-                "trojan" => Trojan(link),
-                "hysteria2" => Hysteria2(link),
-                _ => throw new FormatException($"Unsupported protocol: {protocol}"),
-            };
+            JsonObject outbound = Outbound(link);
+            if (!string.IsNullOrEmpty(CleanIp) && CloudflareTarget(outbound) is { } target) target["address"] = CleanIp;
             bool useFragment = fragment && FragmentFits(outbound);
             if (useFragment)
             {

@@ -310,6 +310,20 @@
                                 </Label.GestureRecognizers>
                             </Label>
                         </Grid>
+                        <VerticalStackLayout Spacing="6" Margin="8,10,8,8">
+                            <Label Text="آی‌پی تمیز کلودفلر (اختیاری)" Style="{StaticResource OptionLabel}" />
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <Entry x:Name="CleanIpEntry" Placeholder="104.18.12.34" FlowDirection="LeftToRight" Keyboard="Url"
+                                       ClearButtonVisibility="WhileEditing" Completed="OnCleanIpSaveClicked"
+                                       TextColor="{StaticResource TextPrimary}" PlaceholderColor="{StaticResource TextMuted}" BackgroundColor="{StaticResource Surface}"
+                                       FontFamily="{StaticResource FontMono}" FontSize="14"
+                                       SemanticProperties.Description="آی‌پی تمیز کلودفلر" />
+                                <Button Grid.Column="1" Text="ذخیره‌ی آی‌پی" Style="{StaticResource SecondaryButton}" Clicked="OnCleanIpSaveClicked" VerticalOptions="Center"
+                                        ToolTipProperties.Text="کانفیگ‌های پشت کلودفلر از این آی‌پی وصل شوند" />
+                            </Grid>
+                            <Label x:Name="CleanIpHint" Style="{StaticResource MetaLabel}" LineBreakMode="WordWrap"
+                                   Text="اگر روی اینترنت شما کانفیگ‌های پشت کلودفلر وصل نمی‌شوند، یک آی‌پی کلودفلر را که روی همین اینترنت باز است بنویسید. فقط همین کانفیگ‌ها از آن وصل می‌شوند؛ آی‌پی‌ای که سایت‌ها می‌بینند عوض نمی‌شود. خالی بگذارید تا هر کانفیگ از آدرس خودش وصل شود." />
+                        </VerticalStackLayout>
                     </VerticalStackLayout>
                 </Border>
 

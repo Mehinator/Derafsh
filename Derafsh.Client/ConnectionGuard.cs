@@ -16,6 +16,10 @@ namespace Derafsh.Client
     //   • کندی: دانلود کاربر قطره‌قطره می‌آد (۵ تا ۶۰ کیلوبایت بر ثانیه)؛ تست سرعت، و دو بار کندتر از ویدیو با یه زاپاس
     //     سریع‌تر آماده → زاپاس.
     //   • دکمه‌ی «تعویض سرور» همین مسیر رو دستی صدا می‌زنه.
+    //   • سروری که کاربر خودش انتخاب کرده (Pinned): نگهبان هیچ‌وقت خودش عوضش نمی‌کنه، نه برای کندی، نه ویدیو، نه قطعی؛
+    //     زاپاس هم تست نمی‌کنه (پهنای باند اینترنت ضعیف). فقط اگه سرور جواب نده خبر می‌ده (Lost با ReasonPinned، و وقتی
+    //     دوباره جواب داد ReasonPinnedBack). گزارش ۲ دسامبر ۲۰۲۶: روی اینترنت ضعیف هتل فقط یه کانفیگ کار می‌کرد و کاربر
+    //     انتخابش کرده بود، ولی نگهبان هر چند دقیقه می‌بردش روی سرور دیگه.
     //   اندروید: داخل سرویس VPN؛ فقط موتور xray عوض می‌شه، VPN روشن می‌مونه. ویندوز: داخل صفحه؛ پروکسی سیستم دست نمی‌خوره.
     public sealed class ConnectionGuard : IDisposable
     {
@@ -29,7 +33,18 @@ namespace Derafsh.Client
         // offline: اینترنت خود دستگاه قطعه (هیچ سروری و هیچ سایتی جواب نداد)؛ نگهبان منتظر می‌مونه و دوباره امتحان می‌کنه
         // video: سرور جواب می‌ده ولی ویدیو رو رد نمی‌کنه (googlevideo بسته، یا هر اتصال بعد از چندصد کیلوبایت می‌ایسته)
         public const string ReasonDown = "down", ReasonSlow = "slow", ReasonManual = "manual", ReasonOffline = "offline", ReasonVideo = "video";
+        // سرور انتخابی کاربر جواب نمی‌ده (عوض نمی‌شه، فقط خبر) / دوباره جواب داد
+        public const string ReasonPinned = "pinned", ReasonPinnedBack = "pinned-back";
         public const int FlowingSpeed = 40;   // کیلوبایت بر ثانیه: ترافیک خود کاربر داره رد می‌شه، پس سرور زنده‌ست
+
+        // کاربر خودش سرور رو انتخاب کرده: نگهبان عوضش نمی‌کنه. صفحه موقع وصل شدن و با «خودکار» تنظیمش می‌کنه؛ ذخیره می‌شه چون
+        // روی اندروید سرویس VPN بعد از بسته شدن صفحه هم روشنه
+        private static bool? s_pinned;
+        public static bool Pinned
+        {
+            get => s_pinned ??= Preferences.Default.Get("guard_pinned", false);
+            set { s_pinned = value; Preferences.Default.Set("guard_pinned", value); }
+        }
 
         private readonly Func<Spare, Task<bool>> _switchTo;
         private readonly Func<string?> _currentLink;
@@ -95,13 +110,27 @@ namespace Derafsh.Client
                     trickle = Rate(20, 0, true);
                 }
 
-                if (flowing) { lastProbe = now; lost = false; }
+                bool pinned = Pinned;
+                if (flowing)
+                {
+                    lastProbe = now;
+                    if (pinned && lost) Lost?.Invoke(ReasonPinnedBack);
+                    lost = false;
+                }
                 bool due = (now - lastProbe).TotalSeconds >= (active ? 10 : 30);
                 bool urgent = (waiting || dropped) && (now - lastProbe).TotalSeconds >= 4;
                 if (!flowing && (due || urgent))
                 {
                     lastProbe = now;
-                    if (!await ProbeAsync(5) && !await ProbeAsync(4, alternate: true))
+                    bool answers = await ProbeAsync(5) || await ProbeAsync(4, alternate: true);
+                    if (pinned)
+                    {
+                        // سرور انتخابی کاربر: فقط خبر، یه بار وقتی جواب نمی‌ده و یه بار وقتی دوباره جواب داد
+                        if (answers == lost) Lost?.Invoke(answers ? ReasonPinnedBack : ReasonPinned);
+                        lost = !answers;
+                        continue;
+                    }
+                    if (!answers)
                     {
                         // سرور جواب نمی‌ده؛ اگه دفعه‌ی قبل هیچ سروری پیدا نشد، هر ۲۰ ثانیه دوباره
                         if (!lost || (now - lostAt).TotalSeconds >= 20)
@@ -114,6 +143,8 @@ namespace Derafsh.Client
                     }
                     lost = false;
                 }
+                // سرور انتخابی کاربر: نه تست ویدیو و سرعت (که فقط برای عوض کردن بودن)، نه زاپاس
+                if (pinned) continue;
 
                 // ویدیو: سرور به درخواست‌های کوچک جواب می‌ده ولی ویدیو رو رد نمی‌کنه. تست روی گوشی (۱۳ نوامبر ۲۰۲۶): سروری که
                 // درفش انتخاب کرده بود googlevideo رو بسته بود و هر دانلود بعد از یه ثانیه (حدود ۳۶۵ کیلوبایت) برای همیشه صفر می‌موند؛

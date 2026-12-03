@@ -126,6 +126,7 @@ namespace Derafsh.Client
             // مکان برای انتخاب خودکاره؛ سروری که کاربر دستی زده بود کنار می‌ره
             bool wasManual = !_autoServer;
             _autoServer = true;
+            ConnectionGuard.Pinned = false;
             foreach (var x in AllServers) x.IsSelected = false;
             if (!isConnected) _currentServer = null;
             if (key == old && !wasManual) { RefreshLocationChips(); return; }

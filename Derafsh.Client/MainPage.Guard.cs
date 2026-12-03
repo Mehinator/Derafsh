@@ -77,6 +77,8 @@ namespace Derafsh.Client
             });
         }
 
+        private string? _pinnedNotice;
+
         private void OnConnectionLost(string reason)
         {
             if (!isConnected) return;
@@ -90,6 +92,15 @@ namespace Derafsh.Client
                     return;
                 case ConnectionGuard.ReasonManual:
                     StatusLabel.Text = "فعلاً سرور سالم دیگری پیدا نشد. چند لحظه بعد دوباره «تعویض سرور» را بزنید.";
+                    return;
+                case ConnectionGuard.ReasonPinned:
+                    // سرور رو خود کاربر انتخاب کرده: عوض نمی‌شه، فقط خبر
+                    StatusLabel.Text = $"{Q(_currentServer?.City)} الان جواب نمی‌دهد. چون خودتان انتخابش کرده‌اید، درفش عوضش نمی‌کند؛ " +
+                                       "برای رفتن به یک سرور سالم «تعویض سرور» یا «خودکار» را بزنید.";
+                    _pinnedNotice = StatusLabel.Text;
+                    return;
+                case ConnectionGuard.ReasonPinnedBack:
+                    if (StatusLabel.Text == _pinnedNotice) StatusLabel.Text = $"{Q(_currentServer?.City)} دوباره جواب می‌دهد.";
                     return;
             }
             StatusLabel.Text = "سرور جواب نمی‌دهد و سرورهای سالم قبلی هم جواب ندادند؛ سرورهای لیست از نو تست می‌شوند…";

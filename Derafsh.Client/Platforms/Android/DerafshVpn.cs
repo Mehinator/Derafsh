@@ -159,6 +159,9 @@ namespace Derafsh.Client
             };
             _guard.Lost += reason =>
             {
+                // سرور انتخابی خود کاربر: عوض نمی‌شه، فقط توی اعلان
+                if (reason == ConnectionGuard.ReasonPinned) { s_location = "سرور انتخابی شما جواب نمی‌دهد"; UpdateNotification(); }
+                if (reason == ConnectionGuard.ReasonPinnedBack) { s_location = s_realLocation; UpdateNotification(); }
                 if (reason is ConnectionGuard.ReasonDown or ConnectionGuard.ReasonOffline or ConnectionGuard.ReasonManual)
                 {
                     s_location = reason switch

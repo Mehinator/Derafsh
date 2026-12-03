@@ -89,6 +89,7 @@ namespace Derafsh.Client
             if (DerafshVpnService.IsRunning)
             {
                 isConnected = true;
+                _autoServer = !ConnectionGuard.Pinned;   // سرور رو خود کاربر انتخاب کرده بود؟ (پایین، بعد از لود لیست)
                 SetConnState(ConnState.Connected, Preferences.Default.Get("connected_name", "") + "  ·  VPN روشن است");
                 SendReportsSoon();
             }
@@ -97,6 +98,17 @@ namespace Derafsh.Client
             MainThread.BeginInvokeOnMainThread(async () =>
             {
                 LoadConfigs();
+#if ANDROID
+                // VPN از قبل روشنه با سروری که کاربر خودش انتخاب کرده بود: صفحه هم همون رو نشون بده (با «خودکار» برای برگشتن)
+                if (isConnected && !_autoServer)
+                {
+                    string? pinned = DerafshVpnService.CurrentLink;
+                    _currentServer = pinned == null ? null : AllServers.FirstOrDefault(x => x.Config == pinned) ?? NewServer(pinned);
+                    if (_currentServer == null) { _autoServer = true; ConnectionGuard.Pinned = false; }
+                    else foreach (var x in AllServers) x.IsSelected = x.Config == pinned;
+                    UpdateHome();
+                }
+#endif
                 _ = RefreshSubscriptionsAsync();   // لینک‌های اشتراک شخصی که بیشتر از ۶ ساعت پیش گرفته شدن، کنار
                 // لیست آنلاین هر ۲ ساعت روی گیت‌هاب آپدیت می‌شه؛ اگه نسخه ما قدیمی‌تره اول دانلود (که خودش تست رو شروع می‌کنه)،
                 // وگرنه همین الان تست خودکار روی همین اینترنت
@@ -711,10 +723,13 @@ namespace Derafsh.Client
         private void OnAutoServerClicked(object sender, EventArgs e)
         {
             _autoServer = true;
+            ConnectionGuard.Pinned = false;   // وصلیم: از همین الان نگهبان اگه لازم شد عوض می‌کنه
             foreach (var item in AllServers) item.IsSelected = false;
             if (!isConnected) _currentServer = null;
             UpdateHome();
-            StatusLabel.Text = "سرور خودکار انتخاب می‌شود: سریع‌ترین سروری که روی این اینترنت جواب بدهد.";
+            StatusLabel.Text = isConnected
+                ? "از این به بعد اگر این سرور قطع یا کند شود، درفش خودش به سرور سالم دیگری می‌رود."
+                : "سرور خودکار انتخاب می‌شود: سریع‌ترین سروری که روی این اینترنت جواب بدهد.";
         }
 
         private void ToggleFavorite(Server s)
@@ -1015,6 +1030,7 @@ namespace Derafsh.Client
                     : $"{Q(target.City)}  ·  IP بررسی نشد؛ یک سایت را باز کنید تا مطمئن شوید");
                 StatusLabel.Text = "";
                 UpdateHome();
+                ConnectionGuard.Pinned = !_autoServer;   // سرور انتخابی خود کاربر: نگهبان عوضش نمی‌کنه
                 StartGuard();
                 UpdatePool();
                 SendReportsSoon();

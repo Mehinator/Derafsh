@@ -40,6 +40,11 @@ bool fragment = Environment.GetEnvironmentVariable("DERAFSH_FRAGMENT") is { Leng
 // DERAFSH_FRAGMENT=packets,length,interval (e.g. tlshello,100-200,10-20) tries other fragment settings
 if (fragment && Environment.GetEnvironmentVariable("DERAFSH_FRAGMENT")!.Split(',') is { Length: 3 } fp)
     (ConfigService.FragmentPackets, ConfigService.FragmentLength, ConfigService.FragmentInterval) = (fp[0], fp[1], fp[2]);
+// DERAFSH_CLEAN_IP=<Cloudflare IP>: configs that go through Cloudflare connect to this IP, as the app's "clean IP" setting
+// does; DERAFSH_CDN_DOMAINS=a.com,b.org: domains behind Cloudflare (the app gets them from derafsh_networks.json)
+if (Environment.GetEnvironmentVariable("DERAFSH_CLEAN_IP") is { Length: > 0 } cleanIp) ConfigService.CleanIp = cleanIp;
+if (Environment.GetEnvironmentVariable("DERAFSH_CDN_DOMAINS") is { Length: > 0 } cdn)
+    ConfigService.CdnDomains = cdn.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet();
 // DERAFSH_ADB=<adb.exe>: Xray runs on a phone plugged in by USB (at /data/local/tmp/xray), and its SOCKS ports are
 // forwarded here, so every config is tested from the phone's own network (e.g. an Iranian mobile operator)
 string? adb = Environment.GetEnvironmentVariable("DERAFSH_ADB");

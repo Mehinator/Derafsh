@@ -200,6 +200,7 @@ namespace Derafsh.Client
                 $"مکان: {(Locations.Selected.Length == 0 ? "خودکار" : Locations.Describe(Locations.Selected))}",
                 $"وضعیت: {(isConnected ? "وصل" + (_currentServer != null ? " به " + _currentServer.City : "") : "وصل نیست")}",
                 $"تکه‌تکه کردن TLS: {(SessionConfig.FragmentTls ? "روشن" : "خاموش")}",
+                $"آی‌پی تمیز کلودفلر: {(SessionConfig.CleanIp.Length > 0 ? "دارد" : "ندارد")}",
                 "— مشکل را این پایین بنویسید —",
                 "",
             });

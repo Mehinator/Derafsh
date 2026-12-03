@@ -17,11 +17,45 @@ namespace Derafsh.Client
             set => Preferences.Default.Set("tls_fragment", value);
         }
 
+        // آی‌پی تمیز کلودفلر (تنظیمات؛ ConfigService.CleanIp). خالی: هر کانفیگ از آدرس خودش
+        public static string CleanIp
+        {
+            get => Preferences.Default.Get("clean_ip", "");
+            set => Preferences.Default.Set("clean_ip", value.Trim());
+        }
+
+        // دامنه‌های پشت کلودفلر از derafsh_networks.json (کلید «cdn»)؛ دوباره خونده می‌شه فقط وقتی فایل عوض شده
+        private static DateTime s_cdnStamp;
+        public static void LoadCdnDomains()
+        {
+            string path = CommunityReports.HintsPath;
+            DateTime stamp = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : default;
+            if (stamp == s_cdnStamp) return;
+            s_cdnStamp = stamp;
+            var set = new HashSet<string>();
+            try
+            {
+                if (stamp != default)
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+                    if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object && doc.RootElement.TryGetProperty("cdn", out var cdn)
+                        && cdn.ValueKind == System.Text.Json.JsonValueKind.Array)
+                        foreach (var d in cdn.EnumerateArray())
+                            if (d.GetString() is { Length: > 0 } domain) set.Add(domain.ToLowerInvariant());
+                }
+            }
+            catch { }
+            ConfigService.CdnDomains = set;
+        }
+
         // اتصال اصلی (پورت SessionPort) سایت‌های ایرانی رو مستقیم می‌فرسته، اگه گزینه‌اش روشنه؛ تست‌ها نه
         public static async Task<string> BuildAsync(string link, int port)
         {
             bool iranDirect = port == XrayProc.SessionPort && AppBypass.IranDirect;
             if (iranDirect) await LoadIranRangesAsync();
+            string clean = CleanIp;
+            ConfigService.CleanIp = clean.Length > 0 ? clean : null;
+            if (clean.Length > 0) LoadCdnDomains();
             string json = s_service.GenerateXrayConfig(link, port, iranDirect, FragmentTls);
 #if ANDROID
             json = await ConfigService.ResolveServerAddressAsync(json);

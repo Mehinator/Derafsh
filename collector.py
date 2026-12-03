@@ -7,12 +7,14 @@ import html
 import base64
 import time
 import shlex
+import socket
 import bisect
 import hashlib
 import tempfile
 import ipaddress
 import subprocess
 from collections import Counter, namedtuple
+from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
 from urllib.parse import quote, unquote, urlsplit, parse_qsl
 
@@ -469,6 +471,47 @@ def backend_key(link):
     return (key[0], key[1], front)
 
 
+# https://www.cloudflare.com/ips/ (همون ConfigService.CloudflareRanges برنامه)
+CLOUDFLARE_RANGES = [ipaddress.ip_network(n) for n in (
+    "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18", "108.162.192.0/18",
+    "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+    "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22", "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32",
+    "2405:b500::/32", "2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32")]
+
+
+def cloudflare_domains(links):
+    """دامنه‌هایی (آدرس کانفیگ‌ها) که پشت کلودفلرن، برای «آی‌پی تمیز کلودفلر» توی برنامه (derafsh_networks.json، «cdn»).
+    برنامه IPهای کلودفلر رو خودش می‌شناسه، ولی دامنه رو نه: DNS داخل ایران قابل اعتماد نیست، اینجا هست"""
+    domains = set()
+    for link in links:
+        key = server_key(link)
+        if not isinstance(key, tuple):
+            continue
+        address = str((key[1] if key[0] == "vmess" else key[2]) or "").strip("[]").lower()
+        try:
+            ipaddress.ip_address(address)
+        except ValueError:
+            if address:
+                domains.add(address)
+
+    def resolve(domain):
+        try:
+            return domain, {info[4][0] for info in socket.getaddrinfo(domain, 443, proto=socket.IPPROTO_TCP)}
+        except Exception:
+            return domain, set()
+
+    def cloudflare(ip):
+        try:
+            return any(ipaddress.ip_address(ip.split("%")[0]) in net for net in CLOUDFLARE_RANGES)
+        except ValueError:
+            return False
+
+    with ThreadPoolExecutor(32) as pool:
+        found = sorted(d for d, ips in pool.map(resolve, sorted(domains)) if ips and all(map(cloudflare, ips)))
+    print(f"   Behind Cloudflare: {len(found)} of {len(domains)} domains in the list (for the app's clean IP)")
+    return found
+
+
 def link_name(link):
     """اسم فعلی کانفیگ (vmess: فیلد ps داخل لینک)"""
     body, _, frag = link.partition("#")
@@ -642,10 +685,11 @@ def build_tested_list(candidates, results, old_configs, sources):
 
     def rank(c):
         r, l, n = status(c), loc(c), streak[c]
-        # اول اینکه برای کاربرها توی ایران کار کرده یا نه (گزارش برنامه)، که از تست اینجا (بیرون ایران) مهم‌تره.
-        # کانفیگ بدون TLS دیگه پایین‌تر نمی‌ره: روی همراه اول (تست از خود گوشی) نصف سالم‌ها همین‌ها بودن
-        return (iran_tier(c), speed_rank(r.kbps), not r.instagram, shared_tier(c), 0 if n >= 6 else 1 if n >= 2 else 2,
-                l is not None and l[0] in FAR_COUNTRIES, r.ping)
+        # اول اینکه برای کاربرها توی ایران کار کرده یا نه (گزارش برنامه)، که از تست اینجا (بیرون ایران) مهم‌تره؛ بعد اینکه
+        # همین نوع کانفیگ (مثلاً vless/xhttp/tls) توی ایران چقدر جواب داده. کانفیگ بدون TLS دیگه پایین‌تر نمی‌ره: روی همراه
+        # اول (تست از خود گوشی) نصف سالم‌ها همین‌ها بودن
+        return (iran_tier(c), reports.kind_tier(c), speed_rank(r.kbps), not r.instagram, shared_tier(c),
+                0 if n >= 6 else 1 if n >= 2 else 2, l is not None and l[0] in FAR_COUNTRIES, r.ping)
 
     ranked = sorted([c for c in alive if status(c).youtube], key=rank)
     picked, chosen, backends, per_exit, per_group, per_city, per_country = [], set(), set(), {}, {}, {}, {}
@@ -895,8 +939,10 @@ if __name__ == "__main__":
         # برای گزارش‌های بعدی: هش لینک‌های همین لیست. و تجربه‌ی کاربرها روی هر اینترنت، برای خود برنامه
         reports.remember(report_keys, final_list, stat_key)
         save_stats(keys=report_keys)
+        networks = reports.networks(final_list, stat_key, IRAN)
+        networks["cdn"] = cloudflare_domains(final_list)
         with open(NETWORKS_FILE, "w", encoding="utf-8") as f:
-            json.dump(reports.networks(final_list, stat_key, IRAN), f, separators=(",", ":"))
+            json.dump(networks, f, separators=(",", ":"))
         reports.cleanup()
         print("💾 Update Complete!")
     else:

@@ -75,6 +75,8 @@ for (int b = 0; b < batches; b++)
     int ok = batch.Count(x => results.TryGetValue(x.Link, out var r) && r.StartsWith("ok"));
     Console.WriteLine($"batch {b + 1}/{batches}: {ok} of {batch.Count} work · {clock.Elapsed:mm\\:ss}");
 }
+// the forwarded ports (21000…) stay taken otherwise, and a later local run reaches the phone through them
+if (adb != null) { Adb("forward", "--remove-all"); Adb("shell", "pkill -f derafsh-test.json"); }
 
 using (var w = new StreamWriter(resultsPath, false, new UTF8Encoding(false)))
     foreach (var link in links) w.WriteLine($"{link}\t{results.GetValueOrDefault(link, "untested")}");

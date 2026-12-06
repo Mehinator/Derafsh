@@ -58,6 +58,48 @@ namespace Derafsh.Client
             if (isConnected && _currentServer != null && Services.ConfigService.GoesThroughCloudflare(CurrentLink() ?? "")) _ = ApplyRoutingChangeAsync();
         }
 
+        // «پیدا کردن آی‌پی تمیز» (CleanIpScanner): بهترین آی‌پی توی خونه‌ی آی‌پی تمیز نوشته می‌شه، ذخیره با خود کاربر.
+        // همین دکمه وسط جستجو «لغو جستجو» است.
+        private CancellationTokenSource? _scanCts;
+        private async void OnCleanIpScanClicked(object sender, EventArgs e)
+        {
+            if (_scanCts != null) { _scanCts.Cancel(); return; }
+            SessionConfig.LoadCdnDomains();
+            var cloudflare = _configService.ParseFile(CloudPath, false).Select(s => s.Config).Distinct()
+                                           .Where(Services.ConfigService.GoesThroughCloudflare).ToList();
+            _scanCts = new CancellationTokenSource();
+            CleanIpScanButton.Text = "لغو جستجو";
+            CleanIpHint.Text = "در حال امتحان آی‌پی‌های کلودفلر روی همین اینترنت…";
+            try
+            {
+                var progress = new Progress<string>(text => { if (_scanCts != null) CleanIpHint.Text = text; });
+                var token = _scanCts.Token;
+                var r = await Task.Run(() => CleanIpScanner.ScanAsync(cloudflare, progress, token), token);
+                if (r.Reachable == 0)
+                    CleanIpHint.Text = $"از {Fa(r.Tested)} آی‌پی کلودفلر هیچ‌کدام روی این اینترنت جواب نداد. چند دقیقه بعد دوباره امتحان کنید.";
+                else if (cloudflare.Count == 0)
+                {
+                    CleanIpEntry.Text = r.BestIp;
+                    CleanIpHint.Text = $"{Fa(r.Reachable)} آی‌پی جواب دادند و سریع‌ترین {r.BestIp} است، ولی در لیست آنلاین کانفیگ پشت کلودفلری نیست که با آن امتحان شود.";
+                }
+                else if (r.BestIp == null)
+                    CleanIpHint.Text = $"آی‌پی بهتری پیدا نشد: بدون آی‌پی تمیز {Fa(r.Baseline)} کانفیگ پشت کلودفلر سالم بود و هیچ آی‌پی بیشتر نداد. روی این اینترنت آی‌پی تمیز لازم نیست.";
+                else
+                {
+                    CleanIpEntry.Text = r.BestIp;
+                    CleanIpHint.Text = $"بهترین آی‌پی: {r.BestIp}، با {Fa(r.BestWorking)} کانفیگ سالم در برابر {Fa(r.Baseline)} بدون آی‌پی تمیز. برای استفاده «ذخیره‌ی آی‌پی» را بزنید.";
+                }
+            }
+            catch (OperationCanceledException) { CleanIpHint.Text = "جستجو لغو شد."; }
+            catch { CleanIpHint.Text = "جستجو کامل نشد. دوباره امتحان کنید."; }
+            finally
+            {
+                _scanCts?.Dispose();
+                _scanCts = null;
+                CleanIpScanButton.Text = "پیدا کردن آی‌پی تمیز";
+            }
+        }
+
         // گزارش ناشناس نتیجه‌ی تست‌ها (CommunityReports)؛ خاموش کردنش گزارش‌های فرستاده‌نشده رو هم پاک می‌کنه
         private void OnReportsChanged(object sender, CheckedChangedEventArgs e)
         {

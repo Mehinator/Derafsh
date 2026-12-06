@@ -280,7 +280,10 @@ namespace Derafsh.Client
         // (ServerProbe). تا وقتی TargetWorking سرور سالم و TargetFast سرور سریع برای ویدیو پیدا نشده، تا ته لیست ادامه پیدا می‌کنه.
         // روی همراه اول (تست ۱۳ نوامبر ۲۰۲۶ از خود گوشی) فقط ۲۵ تا از ۵۰۰ جواب دادن، پراکنده توی لیست، و فقط چندتاشون سریع
         // بودن؛ قبلاً فقط ۱۲۰ تای اول تست می‌شد و برنامه می‌گفت سروری پیدا نشد. اگه مکانی انتخاب شده، فقط سرورهای همون‌جا.
-        private const int TargetWorking = 20, TargetFast = 5, DiscoverBatch = 24;
+        // قبل از اتصال فقط تا TargetWorking سالم (TargetFast سریع)، به ترتیب بهترین‌ها؛ «اتصال» هم اولین سالمی رو که پیدا شد برمی‌داره.
+        // بعد از وصل شدن بقیه‌ی لیست آروم (یه xray) در پس‌زمینه تست می‌شه: برای زاپاس‌های نگهبان، ردیف مکان‌ها و گزارش‌ها.
+        // پیشنهاد مهران (۶ دسامبر ۲۰۲۶): روی همراه اول (۳٪ سالم) تست تا ۲۰ سالم یعنی عملاً هر ۵۰۰ تا قبل از اتصال.
+        private const int TargetWorking = 8, TargetFast = 3, DiscoverBatch = 24;
 #if ANDROID
         private const int DiscoverBatches = 2;   // چندتا xray با هم
 #else
@@ -336,9 +339,10 @@ namespace Derafsh.Client
             UpdateEmptyState();
             UpdateHome();
             StatusLabel.Text = $"در حال پیدا کردن سرورهای سالم روی این اینترنت · {Fa(found)} پیدا شد";
+            bool background = isConnected;   // وصلیم: یه xray، تا پهنای باند کاربر رو نگیره
             try
             {
-                using var sem = new SemaphoreSlim(DiscoverBatches);
+                using var sem = new SemaphoreSlim(background ? 1 : DiscoverBatches);
                 var running = new List<Task>();
                 bool Enough() => !allLocations && found >= TargetWorking && fast >= TargetFast;
                 foreach (var chunk in queue.Chunk(DiscoverBatch))
@@ -352,13 +356,12 @@ namespace Derafsh.Client
 
                 async Task TestBatch(string[] chunk)
                 {
-                    Dictionary<string, (int ping, int speed, bool youtube)> results;
-                    try { results = await ServerProbe.MeasureManyAsync(chunk, CancellationToken.None); }
-                    catch { results = new(); }
-                    finally { sem.Release(); }
-                    foreach (var config in chunk)
+                    // هر سرور همون لحظه که تستش تموم شد (MeasureManyAsync، onResult)؛ آخر دسته اون‌هایی که جوابی نرسید (xray روشن نشد)
+                    var handled = new HashSet<string>();
+                    void Handle(string config, (int ping, int speed, bool youtube) r)
                     {
-                        var (ping, speed, youtube) = results.GetValueOrDefault(config);
+                        if (!handled.Add(config)) return;
+                        var (ping, speed, youtube) = r;
                         bool ok = ping > 0;
                         if (ok && !youtube) NoYouTube.Add(config); else NoYouTube.Remove(config);
                         _pingCache[config] = ok ? ping : NoReply;
@@ -367,16 +370,27 @@ namespace Derafsh.Client
                         NetworkHistory.Record(config, ok, Math.Max(0, speed));
                         CommunityReports.Add(config, ok, Math.Max(0, speed));   // فقط لیست آنلاین؛ صف تست از همونه
                         done++;
-                        if (gen != _discoverGen || !ok) continue;
-                        found++;
-                        if (speed >= VideoSpeed) fast++;
-                        if (Locations.Matches(config)) AddOnlineRow(config);   // پیدا شده‌ها پایین لیست؛ مرتب‌سازی فقط یه بار، آخر کار
+                        if (gen != _discoverGen) return;
+                        if (ok)
+                        {
+                            found++;
+                            if (speed >= VideoSpeed) fast++;
+                            if (Locations.Matches(config)) AddOnlineRow(config);   // پیدا شده‌ها پایین لیست؛ مرتب‌سازی فقط یه بار، آخر کار
+                            if (!_connecting && !isConnected) UpdateHome();
+                        }
+                        if (_connecting) return;
+                        StatusLabel.Text = background
+                            ? $"سرورهای دیگر در پس‌زمینه تست می‌شوند · {Fa(found)} سالم · {Fa(done)} از {Fa(planned)}"
+                            : $"در حال پیدا کردن سرورهای سالم روی این اینترنت · {Fa(found)} پیدا شد، {Fa(fast)} تا سریع · {Fa(done)} از {Fa(planned)} تست شد";
                     }
+                    Dictionary<string, (int ping, int speed, bool youtube)> results;
+                    try { results = await ServerProbe.MeasureManyAsync(chunk, CancellationToken.None, (c, r) => MainThread.BeginInvokeOnMainThread(() => Handle(c, r))); }
+                    catch { results = new(); }
+                    finally { sem.Release(); }
+                    foreach (var config in chunk) Handle(config, results.GetValueOrDefault(config));
                     if (gen != _discoverGen) return;
                     if (ServersView.IsVisible) RefreshLocationChips(onlyIfNewPlaces: true);
-                    if (!_connecting && !isConnected) UpdateHome();
-                    if (!_connecting)
-                        StatusLabel.Text = $"در حال پیدا کردن سرورهای سالم روی این اینترنت · {Fa(found)} پیدا شد، {Fa(fast)} تا سریع · {Fa(done)} از {Fa(planned)} تست شد";
+                    if (isConnected) UpdatePool();   // زاپاس‌های نگهبان از سالم‌های تازه
                 }
             }
             finally
@@ -394,12 +408,15 @@ namespace Derafsh.Client
                     UpdateHome();
                     if (ServersView.IsVisible) RefreshLocationChips();
                     if (found > 0) _retryRound = 0;
-                    if (_scanAllWhenDone && !allLocations && !_connecting && ServersView.IsVisible && _currentList == ListOnline)
+                    if (isConnected) UpdatePool();
+                    // بقیه‌ی لیست (همه‌ی مکان‌ها) فقط بعد از وصل شدن، آروم در پس‌زمینه
+                    if (_scanAllWhenDone && !allLocations && !_connecting && isConnected)
                     {
                         _scanAllWhenDone = false;
                         _ = DiscoverAsync(fresh: false, allLocations: true);
                     }
-                    if (!_isTestingAll && !_connecting) ShowTestSummary();
+                    if (!_isTestingAll && !_connecting && !background) ShowTestSummary();
+                    else if (background && !_connecting && StatusLabel.Text.StartsWith("سرورهای دیگر در پس‌زمینه")) StatusLabel.Text = "";
                     // هیچ سروری جواب نداد (مثلاً گزارش فیبر مخابرات، ۲۰ نوامبر ۲۰۲۶): چند دقیقه بعد با لیست تازه دوباره، خودکار
                     if (found == 0 && !allLocations && !isConnected && !_connecting) ScheduleRetry();
                 }

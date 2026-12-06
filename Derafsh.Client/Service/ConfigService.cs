@@ -134,14 +134,13 @@ namespace Derafsh.Client.Services
             catch { return false; }
         }
 
-        // سرور مقصد (vnext یا servers) اگه این کانفیگ از کلودفلر رد می‌شه؛ وگرنه null
+        // سرور مقصد (خود settings، که address داره) اگه این کانفیگ از کلودفلر رد می‌شه؛ وگرنه null
         private static JsonObject? CloudflareTarget(JsonObject outbound)
         {
             var stream = outbound["streamSettings"] as JsonObject;
             if ((string?)stream?["network"] is not ("ws" or "httpupgrade" or "xhttp" or "grpc") || (string?)stream?["security"] == "reality")
                 return null;
-            var settings = outbound["settings"] as JsonObject;
-            var target = settings?["vnext"]?[0] as JsonObject ?? settings?["servers"]?[0] as JsonObject;
+            var target = outbound["settings"] as JsonObject;   // شکل تخت: address خود settings
             string address = ((string?)target?["address"] ?? "").Trim('[', ']').ToLowerInvariant();
             if (address.Length == 0) return null;
             bool cloudflare = System.Net.IPAddress.TryParse(address, out var ip) ? IsCloudflareIp(ip) : CdnDomains.Contains(address);
@@ -166,13 +165,15 @@ namespace Derafsh.Client.Services
         // iranDirect: سایت‌های ایرانی (دامنه‌ی .ir و IPهای ایران) بدون VPN، با اینترنت خود دستگاه. بانک‌ها و درگاه پرداخت
         // (شاپرک) فقط IP ایران رو قبول می‌کنن و این سایت‌ها فیلتر هم نیستن. شبکه‌ی محلی (مودم، چاپگر) همیشه مستقیمه.
         // fragment: تکه‌تکه کردن TLS تا سرور (FragmentOutbound پایین)
-        public string GenerateXrayConfig(string link, int localPort = 10809, bool iranDirect = false, bool fragment = false)
+        // cleanIp: برای همین یه کانفیگ به‌جای CleanIp؛ "" یعنی بدون آی‌پی تمیز (اسکنر آی‌پی تمیز، که با هر IP جدا تست می‌کنه)
+        public string GenerateXrayConfig(string link, int localPort = 10809, bool iranDirect = false, bool fragment = false, string? cleanIp = null)
         {
             if (string.IsNullOrEmpty(link)) throw new FormatException("Link empty");
             link = link.Trim();
             if (link.Contains('#')) link = link[..link.IndexOf('#')];
             JsonObject outbound = Outbound(link);
-            if (!string.IsNullOrEmpty(CleanIp) && CloudflareTarget(outbound) is { } target) target["address"] = CleanIp;
+            string? clean = cleanIp ?? CleanIp;
+            if (!string.IsNullOrEmpty(clean) && CloudflareTarget(outbound) is { } target) target["address"] = clean;
             bool useFragment = fragment && FragmentFits(outbound);
             if (useFragment)
             {
@@ -288,8 +289,8 @@ namespace Derafsh.Client.Services
                 if ((string?)outbound["protocol"] == "freedom") continue;
                 var settings = outbound["settings"]?.AsObject();
                 if (settings == null) continue;
-                // vless/vmess: vnext؛ trojan/ss/socks: servers؛ hysteria2: خود settings
-                JsonNode? target = settings["vnext"]?[0] ?? settings["servers"]?[0] ?? (settings.ContainsKey("address") ? settings : null);
+                // شکل تخت (همه‌ی پروتکل‌ها): address خود settings
+                JsonNode? target = settings.ContainsKey("address") ? settings : null;
                 string? address = (string?)target?["address"];
                 if (string.IsNullOrEmpty(address) || System.Net.IPAddress.TryParse(address, out _)) continue;
 
@@ -305,13 +306,19 @@ namespace Derafsh.Client.Services
         {
             var uri = new Uri(link);
             var q = HttpUtility.ParseQueryString(uri.Query);
-            var user = new JsonObject { ["id"] = Uri.UnescapeDataString(uri.UserInfo), ["encryption"] = q["encryption"] ?? "none", ["level"] = 0 };
-            if (!string.IsNullOrEmpty(q["flow"])) user["flow"] = q["flow"];
+            // شکل تخت تنظیمات (address، port و کاربر مستقیم توی settings): Xray از ۲۶٫۱۱ به بعد شکل تودرتوی قدیمی
+            // (vnext/servers) رو اصلاً نمی‌خونه (XTLS/Xray-core#7505)؛ نسخه‌های قبلی هم این شکل رو می‌فهمن
+            var settings = new JsonObject
+            {
+                ["address"] = uri.Host, ["port"] = PortOf(uri), ["id"] = Uri.UnescapeDataString(uri.UserInfo),
+                ["encryption"] = q["encryption"] ?? "none", ["level"] = 0,
+            };
+            if (!string.IsNullOrEmpty(q["flow"])) settings["flow"] = q["flow"];
             return new JsonObject
             {
                 ["tag"] = "proxy",
                 ["protocol"] = "vless",
-                ["settings"] = new JsonObject { ["vnext"] = new JsonArray(new JsonObject { ["address"] = uri.Host, ["port"] = PortOf(uri), ["users"] = new JsonArray(user) }) },
+                ["settings"] = settings,
                 ["streamSettings"] = Stream(q, uri.Host, defaultSecurity: "none", network: q["type"]),
             };
         }
@@ -334,12 +341,10 @@ namespace Derafsh.Client.Services
                 ["protocol"] = "vmess",
                 ["settings"] = new JsonObject
                 {
-                    ["vnext"] = new JsonArray(new JsonObject
-                    {
-                        ["address"] = address,
-                        ["port"] = ToInt(v.port, 443),
-                        ["users"] = new JsonArray(new JsonObject { ["id"] = v.id ?? "", ["alterId"] = 0, ["security"] = string.IsNullOrEmpty(v.scy) ? "auto" : v.scy }),
-                    }),
+                    ["address"] = address,
+                    ["port"] = ToInt(v.port, 443),
+                    ["id"] = v.id ?? "",
+                    ["security"] = string.IsNullOrEmpty(v.scy) ? "auto" : v.scy,
                 },
                 ["streamSettings"] = stream,
             };
@@ -357,7 +362,7 @@ namespace Derafsh.Client.Services
             {
                 ["tag"] = "proxy",
                 ["protocol"] = "shadowsocks",
-                ["settings"] = new JsonObject { ["servers"] = new JsonArray(new JsonObject { ["address"] = uri.Host, ["port"] = PortOf(uri), ["method"] = method, ["password"] = password }) },
+                ["settings"] = new JsonObject { ["address"] = uri.Host, ["port"] = PortOf(uri), ["method"] = method, ["password"] = password },
             };
         }
 
@@ -369,7 +374,7 @@ namespace Derafsh.Client.Services
             {
                 ["tag"] = "proxy",
                 ["protocol"] = "trojan",
-                ["settings"] = new JsonObject { ["servers"] = new JsonArray(new JsonObject { ["address"] = uri.Host, ["port"] = PortOf(uri), ["password"] = Uri.UnescapeDataString(uri.UserInfo) }) },
+                ["settings"] = new JsonObject { ["address"] = uri.Host, ["port"] = PortOf(uri), ["password"] = Uri.UnescapeDataString(uri.UserInfo) },
                 ["streamSettings"] = Stream(q, uri.Host, defaultSecurity: "tls", network: q["type"]),
             };
         }

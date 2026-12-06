@@ -28,11 +28,12 @@ namespace Derafsh.Client
             StartLocationScan();
         }
 
-        // تست معمولی بعد از پیدا شدن ۲۰ سرور سالم می‌ایسته؛ با باز شدن لیست آنلاین بقیه‌ی لیست (همه‌ی مکان‌ها) هم تست می‌شه تا ردیف
-        // مکان‌ها همه‌ی جاهای سالم رو داشته باشه. فقط تست‌نشده‌ها؛ بار دوم توی همین اجرا دیگه کاری نداره.
+        // تست معمولی بعد از پیدا شدن چندتا سرور سالم می‌ایسته؛ بقیه‌ی لیست (همه‌ی مکان‌ها) فقط وقتی وصلیم تست می‌شه، آروم در پس‌زمینه،
+        // تا ردیف مکان‌ها همه‌ی جاهای سالم رو داشته باشه. قبل از اتصال نه: تست ۵۰۰تایی خودش وصل شدن رو کند می‌کرد (۶ دسامبر ۲۰۲۶).
+        // فقط تست‌نشده‌ها؛ بار دوم توی همین اجرا دیگه کاری نداره.
         private void StartLocationScan()
         {
-            if (_currentList != ListOnline || _connecting) return;
+            if (_currentList != ListOnline || _connecting || !isConnected) return;
             var cloud = _configService.ParseFile(CloudPath, false).Select(s => s.Config).Distinct();
             if (!cloud.Any(c => !_pingCache.ContainsKey(c))) return;
             if (_discovering || _isUpdating) _scanAllWhenDone = true;

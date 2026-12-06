@@ -49,14 +49,15 @@ namespace Derafsh.Client
         }
 
         // اتصال اصلی (پورت SessionPort) سایت‌های ایرانی رو مستقیم می‌فرسته، اگه گزینه‌اش روشنه؛ تست‌ها نه
-        public static async Task<string> BuildAsync(string link, int port)
+        // cleanIp: فقط برای این کانفیگ (اسکنر آی‌پی تمیز)؛ null یعنی تنظیم کاربر
+        public static async Task<string> BuildAsync(string link, int port, string? cleanIp = null)
         {
             bool iranDirect = port == XrayProc.SessionPort && AppBypass.IranDirect;
             if (iranDirect) await LoadIranRangesAsync();
             string clean = CleanIp;
             ConfigService.CleanIp = clean.Length > 0 ? clean : null;
-            if (clean.Length > 0) LoadCdnDomains();
-            string json = s_service.GenerateXrayConfig(link, port, iranDirect, FragmentTls);
+            if (clean.Length > 0 || cleanIp != null) LoadCdnDomains();
+            string json = s_service.GenerateXrayConfig(link, port, iranDirect, FragmentTls, cleanIp);
 #if ANDROID
             json = await ConfigService.ResolveServerAddressAsync(json);
 #endif
@@ -90,10 +91,10 @@ namespace Derafsh.Client
         // کنن (سرورهایی که روی این اینترنت تست سرعت نشدن؛ بعضی سرورها جواب کوچک می‌دن ولی هیچی دانلود نمی‌کنن)
         // video: googlevideo هم جواب داد (ویدیوی یوتیوب پخش می‌شه)
         public static async Task<Dictionary<string, (int ping, bool video)>> TestManyAsync(IReadOnlyList<string> links, int timeoutSeconds,
-                                                                                    ISet<string>? needDownload, CancellationToken token)
+                                                                                    ISet<string>? needDownload, CancellationToken token, string? cleanIp = null)
         {
             var result = new Dictionary<string, (int ping, int speed, bool youtube)>();
-            await RunAsync(await BuildAsync(links), async (port, link) =>
+            await RunAsync(await BuildAsync(links, cleanIp), async (port, link) =>
             {
                 var (ping, video) = await ProbeAsync(port, timeoutSeconds, needDownload?.Contains(link) == true, token);
                 return (ping, 0, video);
@@ -105,22 +106,30 @@ namespace Derafsh.Client
         // روی همراه اول فقط حدود ۵٪ سرورهای لیست جواب دادن و بیشترشون حدود ۵ کیلوبایت بر ثانیه بودن؛ باید کل لیست
         // تست بشه تا چندتای سریع پیدا بشن. قبلاً هر سرور xray خودش رو داشت و فقط ۱۲۰ تای اول تست می‌شد.
         // youtube: یوتیوب از داخلش باز شد (خیلی از سرورهای رایگان یوتیوب رو بستن و ویدیو باهاشون پخش نمی‌شه)
-        public static async Task<Dictionary<string, (int ping, int speed, bool youtube)>> MeasureManyAsync(IReadOnlyList<string> links, CancellationToken token)
+        // onResult: نتیجه‌ی هر سرور همون لحظه که تموم شد (از یه thread دیگه)، نه آخر دسته. قبلاً «اتصال» تا تموم شدن کندترین
+        // سرورِ دسته (تا حدود ۳۰ ثانیه) منتظر می‌موند، حتی وقتی یه سرور سالم چند ثانیه‌ی اول جواب داده بود.
+        public static async Task<Dictionary<string, (int ping, int speed, bool youtube)>> MeasureManyAsync(IReadOnlyList<string> links, CancellationToken token,
+                                                                                                     Action<string, (int ping, int speed, bool youtube)>? onResult = null)
         {
             var result = new Dictionary<string, (int ping, int speed, bool youtube)>();
             using var speedSlots = new SemaphoreSlim(3);   // دانلودها با هم نه، تا سرعت‌ها همدیگه رو کم نشون ندن
-            await RunAsync(await BuildAsync(links), (port, _) => MeasureAsync(port, speedSlots, token), result, token);
+            await RunAsync(await BuildAsync(links), async (port, link) =>
+            {
+                var r = await MeasureAsync(port, speedSlots, token);
+                try { onResult?.Invoke(link, r); } catch { }
+                return r;
+            }, result, token);
             return result;
         }
 
-        private static async Task<List<(string link, JsonObject outbound)>> BuildAsync(IReadOnlyList<string> links)
+        private static async Task<List<(string link, JsonObject outbound)>> BuildAsync(IReadOnlyList<string> links, string? cleanIp = null)
         {
             // با هم، چون روی اندروید آدرس هر سرور اینجا با DNS پیدا می‌شه
             var built = await Task.WhenAll(links.Select(async link =>
             {
                 try
                 {
-                    var config = JsonNode.Parse(await SessionConfig.BuildAsync(link, 1080))!;
+                    var config = JsonNode.Parse(await SessionConfig.BuildAsync(link, 1080, cleanIp))!;
                     var proxy = config["outbounds"]!.AsArray().First(o => (string?)o!["tag"] == "proxy")!.AsObject();
                     return (link, outbound: (JsonObject?)proxy.DeepClone());
                 }
@@ -202,6 +211,19 @@ namespace Derafsh.Client
                 using var client = XrayProc.SocksClient(port, TimeSpan.FromSeconds(8));
                 using (var warm = await client.GetAsync(url, token))
                     if (warm.StatusCode != System.Net.HttpStatusCode.NoContent) return (0, 0, false);
+                // یوتیوب همزمان با پینگ و سرعت (قبلاً بعدشون، تا ۸ ثانیه‌ی دیگه برای هر سرور سالم)
+                var youtubeTask = YouTubeAsync();
+                async Task<bool> YouTubeAsync()
+                {
+                    try
+                    {
+                        using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        cts.CancelAfter(TimeSpan.FromSeconds(8));
+                        using var yt = await client.GetAsync(VideoUrl, cts.Token);
+                        return yt.StatusCode == System.Net.HttpStatusCode.NoContent;
+                    }
+                    catch { return false; }
+                }
                 int ping = int.MaxValue;
                 for (int i = 0; i < 2; i++)
                 {
@@ -221,16 +243,7 @@ namespace Derafsh.Client
                 try { speed = await ConnectionGuard.MeasureSpeedAsync(port, maxSeconds: 5, maxBytes: 200_000); }
                 finally { speedSlots.Release(); }
                 if (speed < MainPage.MinUsefulSpeed) return (0, 0, false);   // جواب می‌ده ولی (تقریباً) دانلود نمی‌کنه: کار نمی‌کنه
-                bool youtube = false;
-                try
-                {
-                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    cts.CancelAfter(TimeSpan.FromSeconds(8));
-                    using var yt = await client.GetAsync(VideoUrl, cts.Token);
-                    youtube = yt.StatusCode == System.Net.HttpStatusCode.NoContent;
-                }
-                catch { }
-                return (ping, speed, youtube);
+                return (ping, speed, await youtubeTask);
             }
             catch { return (0, 0, false); }
         }

@@ -321,6 +321,9 @@
                                 <Button Grid.Column="1" Text="ذخیره‌ی آی‌پی" Style="{StaticResource SecondaryButton}" Clicked="OnCleanIpSaveClicked" VerticalOptions="Center"
                                         ToolTipProperties.Text="کانفیگ‌های پشت کلودفلر از این آی‌پی وصل شوند" />
                             </Grid>
+                            <Button x:Name="CleanIpScanButton" Text="پیدا کردن آی‌پی تمیز" Style="{StaticResource SecondaryButton}" Clicked="OnCleanIpScanClicked"
+                                    HorizontalOptions="Start"
+                                    ToolTipProperties.Text="آی‌پی‌های کلودفلر روی همین اینترنت امتحان می‌شوند و بهترین پیشنهاد می‌شود (حدود ۲ دقیقه)" />
                             <Label x:Name="CleanIpHint" Style="{StaticResource MetaLabel}" LineBreakMode="WordWrap"
                                    Text="اگر روی اینترنت شما کانفیگ‌های پشت کلودفلر وصل نمی‌شوند، یک آی‌پی کلودفلر را که روی همین اینترنت باز است بنویسید. فقط همین کانفیگ‌ها از آن وصل می‌شوند؛ آی‌پی‌ای که سایت‌ها می‌بینند عوض نمی‌شود. خالی بگذارید تا هر کانفیگ از آدرس خودش وصل شود." />
                         </VerticalStackLayout>

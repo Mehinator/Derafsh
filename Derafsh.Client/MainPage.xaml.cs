@@ -90,6 +90,7 @@ namespace Derafsh.Client
             {
                 isConnected = true;
                 _autoServer = !ConnectionGuard.Pinned;   // سرور رو خود کاربر انتخاب کرده بود؟ (پایین، بعد از لود لیست)
+                _scanAllWhenDone = true;   // وصلیم: بعد از تست اول، بقیه‌ی لیست هم آروم در پس‌زمینه
                 SetConnState(ConnState.Connected, Preferences.Default.Get("connected_name", "") + "  ·  VPN روشن است");
                 SendReportsSoon();
             }
@@ -1034,6 +1035,9 @@ namespace Derafsh.Client
                 ConnectionGuard.Pinned = !_autoServer;   // سرور انتخابی خود کاربر: نگهبان عوضش نمی‌کنه
                 StartGuard();
                 UpdatePool();
+                // حالا که وصلیم، بقیه‌ی لیست آروم در پس‌زمینه (زاپاس‌ها، ردیف مکان‌ها، گزارش‌ها)
+                if (_discovering || _isUpdating) _scanAllWhenDone = true;
+                else _ = DiscoverAsync(fresh: false, allLocations: true);
                 SendReportsSoon();
                 if (_listDownloadFailed) _ = FetchListThroughServerAsync();
                 if (_updateTag == null) _ = CheckForUpdateAsync();   // شاید گیت‌هاب قبل از اتصال جواب نداده بود

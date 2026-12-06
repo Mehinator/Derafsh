@@ -90,7 +90,7 @@ namespace Derafsh.Client
             {
                 isConnected = true;
                 _autoServer = !ConnectionGuard.Pinned;   // سرور رو خود کاربر انتخاب کرده بود؟ (پایین، بعد از لود لیست)
-                _scanAllWhenDone = true;   // وصلیم: بعد از تست اول، بقیه‌ی لیست هم آروم در پس‌زمینه
+                _scanAllWhenDone = _autoServer;   // وصلیم: بعد از تست اول، بقیه‌ی لیست هم آروم در پس‌زمینه (نه با سرور انتخابی دستی)
                 SetConnState(ConnState.Connected, Preferences.Default.Get("connected_name", "") + "  ·  VPN روشن است");
                 SendReportsSoon();
             }
@@ -732,6 +732,17 @@ namespace Derafsh.Client
             StatusLabel.Text = isConnected
                 ? "از این به بعد اگر این سرور قطع یا کند شود، درفش خودش به سرور سالم دیگری می‌رود."
                 : "سرور خودکار انتخاب می‌شود: سریع‌ترین سروری که روی این اینترنت جواب بدهد.";
+            ScanRestInBackground();   // زاپاس‌ها از حالا لازم‌ان
+        }
+
+        // وصلیم و سرور خودکاره: بقیه‌ی لیست آروم در پس‌زمینه (زاپاس‌های نگهبان، ردیف مکان‌ها، گزارش‌ها). با سرور انتخابی دستی نه:
+        // نگهبان عوضش نمی‌کنه، و روی اینترنت ضعیف (مثل وای‌فای هتل) تست ۵۰۰تایی پهنای باند رو می‌گیره؛ صفحه‌ی «سرورها» یا
+        // «خودکار» راهش می‌اندازن.
+        private void ScanRestInBackground()
+        {
+            if (!isConnected || !_autoServer) return;
+            if (_discovering || _isUpdating) _scanAllWhenDone = true;
+            else _ = DiscoverAsync(fresh: false, allLocations: true);
         }
 
         private void ToggleFavorite(Server s)
@@ -1035,9 +1046,7 @@ namespace Derafsh.Client
                 ConnectionGuard.Pinned = !_autoServer;   // سرور انتخابی خود کاربر: نگهبان عوضش نمی‌کنه
                 StartGuard();
                 UpdatePool();
-                // حالا که وصلیم، بقیه‌ی لیست آروم در پس‌زمینه (زاپاس‌ها، ردیف مکان‌ها، گزارش‌ها)
-                if (_discovering || _isUpdating) _scanAllWhenDone = true;
-                else _ = DiscoverAsync(fresh: false, allLocations: true);
+                ScanRestInBackground();
                 SendReportsSoon();
                 if (_listDownloadFailed) _ = FetchListThroughServerAsync();
                 if (_updateTag == null) _ = CheckForUpdateAsync();   // شاید گیت‌هاب قبل از اتصال جواب نداده بود

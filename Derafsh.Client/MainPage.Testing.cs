@@ -284,6 +284,7 @@ namespace Derafsh.Client
         // بعد از وصل شدن بقیه‌ی لیست آروم (یه xray) در پس‌زمینه تست می‌شه: برای زاپاس‌های نگهبان، ردیف مکان‌ها و گزارش‌ها.
         // پیشنهاد مهران (۶ دسامبر ۲۰۲۶): روی همراه اول (۳٪ سالم) تست تا ۲۰ سالم یعنی عملاً هر ۵۰۰ تا قبل از اتصال.
         private const int TargetWorking = 8, TargetFast = 3, DiscoverBatch = 24;
+        private const string BackgroundTestText = "سرورهای دیگر در پس‌زمینه تست می‌شوند";
 #if ANDROID
         private const int DiscoverBatches = 2;   // چندتا xray با هم
 #else
@@ -380,9 +381,11 @@ namespace Derafsh.Client
                             if (!_connecting && !isConnected) UpdateHome();
                         }
                         if (_connecting) return;
-                        StatusLabel.Text = isConnected
-                            ? $"سرورهای دیگر در پس‌زمینه تست می‌شوند · {Fa(found)} سالم · {Fa(done)} از {Fa(planned)}"
-                            : $"در حال پیدا کردن سرورهای سالم روی این اینترنت · {Fa(found)} پیدا شد، {Fa(fast)} تا سریع · {Fa(done)} از {Fa(planned)} تست شد";
+                        if (!isConnected)
+                            StatusLabel.Text = $"در حال پیدا کردن سرورهای سالم روی این اینترنت · {Fa(found)} پیدا شد، {Fa(fast)} تا سریع · {Fa(done)} از {Fa(planned)} تست شد";
+                        // وصلیم: پیشرفت تست پس‌زمینه پیغام‌های مهم‌تر (مثلاً «… قطع شد؛ خودکار به … رفت») رو پاک نکنه
+                        else if (StatusLabel.Text.Length == 0 || StatusLabel.Text.StartsWith(BackgroundTestText))
+                            StatusLabel.Text = $"{BackgroundTestText} · {Fa(found)} سالم · {Fa(done)} از {Fa(planned)}";
                     }
                     Dictionary<string, (int ping, int speed, bool youtube)> results;
                     try { results = await ServerProbe.MeasureManyAsync(chunk, CancellationToken.None, (c, r) => MainThread.BeginInvokeOnMainThread(() => Handle(c, r))); }
@@ -411,13 +414,14 @@ namespace Derafsh.Client
                     if (found > 0) _retryRound = 0;
                     if (isConnected) UpdatePool();
                     // بقیه‌ی لیست (همه‌ی مکان‌ها) فقط بعد از وصل شدن، آروم در پس‌زمینه
-                    if (_scanAllWhenDone && !allLocations && !_connecting && isConnected)
+                    // (بدون شرط _connecting: اگه همین تست درست موقع وصل شدن تموم می‌شد، تست بقیه دیگه هیچ‌وقت راه نمی‌افتاد)
+                    if (_scanAllWhenDone && !allLocations && isConnected)
                     {
                         _scanAllWhenDone = false;
                         _ = DiscoverAsync(fresh: false, allLocations: true);
                     }
                     if (!_isTestingAll && !_connecting && !isConnected) ShowTestSummary();
-                    else if (isConnected && !_connecting && StatusLabel.Text.StartsWith("سرورهای دیگر در پس‌زمینه")) StatusLabel.Text = "";
+                    else if (isConnected && !_connecting && StatusLabel.Text.StartsWith(BackgroundTestText)) StatusLabel.Text = "";
                     // هیچ سروری جواب نداد (مثلاً گزارش فیبر مخابرات، ۲۰ نوامبر ۲۰۲۶): چند دقیقه بعد با لیست تازه دوباره، خودکار
                     if (found == 0 && !allLocations && !isConnected && !_connecting) ScheduleRetry();
                 }

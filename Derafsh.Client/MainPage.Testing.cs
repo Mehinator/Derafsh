@@ -339,16 +339,17 @@ namespace Derafsh.Client
             UpdateEmptyState();
             UpdateHome();
             StatusLabel.Text = $"در حال پیدا کردن سرورهای سالم روی این اینترنت · {Fa(found)} پیدا شد";
-            bool background = isConnected;   // وصلیم: یه xray، تا پهنای باند کاربر رو نگیره
             try
             {
-                using var sem = new SemaphoreSlim(background ? 1 : DiscoverBatches);
+                using var sem = new SemaphoreSlim(DiscoverBatches);
                 var running = new List<Task>();
                 bool Enough() => !allLocations && found >= TargetWorking && fast >= TargetFast;
                 foreach (var chunk in queue.Chunk(DiscoverBatch))
                 {
                     if (gen != _discoverGen || Enough()) break;
                     await sem.WaitAsync();
+                    // وصلیم (از اول، یا وسط همین تست وصل شدیم): یه دسته در هر لحظه، تا پهنای باند کاربر رو نگیره
+                    while (isConnected && running.Any(t => !t.IsCompleted)) await Task.WhenAny(running.Where(t => !t.IsCompleted));
                     if (gen != _discoverGen || Enough()) { sem.Release(); break; }
                     running.Add(TestBatch(chunk));
                 }
@@ -379,7 +380,7 @@ namespace Derafsh.Client
                             if (!_connecting && !isConnected) UpdateHome();
                         }
                         if (_connecting) return;
-                        StatusLabel.Text = background
+                        StatusLabel.Text = isConnected
                             ? $"سرورهای دیگر در پس‌زمینه تست می‌شوند · {Fa(found)} سالم · {Fa(done)} از {Fa(planned)}"
                             : $"در حال پیدا کردن سرورهای سالم روی این اینترنت · {Fa(found)} پیدا شد، {Fa(fast)} تا سریع · {Fa(done)} از {Fa(planned)} تست شد";
                     }
@@ -415,8 +416,8 @@ namespace Derafsh.Client
                         _scanAllWhenDone = false;
                         _ = DiscoverAsync(fresh: false, allLocations: true);
                     }
-                    if (!_isTestingAll && !_connecting && !background) ShowTestSummary();
-                    else if (background && !_connecting && StatusLabel.Text.StartsWith("سرورهای دیگر در پس‌زمینه")) StatusLabel.Text = "";
+                    if (!_isTestingAll && !_connecting && !isConnected) ShowTestSummary();
+                    else if (isConnected && !_connecting && StatusLabel.Text.StartsWith("سرورهای دیگر در پس‌زمینه")) StatusLabel.Text = "";
                     // هیچ سروری جواب نداد (مثلاً گزارش فیبر مخابرات، ۲۰ نوامبر ۲۰۲۶): چند دقیقه بعد با لیست تازه دوباره، خودکار
                     if (found == 0 && !allLocations && !isConnected && !_connecting) ScheduleRetry();
                 }

@@ -109,11 +109,12 @@ namespace Derafsh.Client
         // onResult: نتیجه‌ی هر سرور همون لحظه که تموم شد (از یه thread دیگه)، نه آخر دسته. قبلاً «اتصال» تا تموم شدن کندترین
         // سرورِ دسته (تا حدود ۳۰ ثانیه) منتظر می‌موند، حتی وقتی یه سرور سالم چند ثانیه‌ی اول جواب داده بود.
         public static async Task<Dictionary<string, (int ping, int speed, bool youtube)>> MeasureManyAsync(IReadOnlyList<string> links, CancellationToken token,
-                                                                                                     Action<string, (int ping, int speed, bool youtube)>? onResult = null)
+                                                                                                     Action<string, (int ping, int speed, bool youtube)>? onResult = null,
+                                                                                                     string? cleanIp = null)
         {
             var result = new Dictionary<string, (int ping, int speed, bool youtube)>();
             using var speedSlots = new SemaphoreSlim(3);   // دانلودها با هم نه، تا سرعت‌ها همدیگه رو کم نشون ندن
-            await RunAsync(await BuildAsync(links), async (port, link) =>
+            await RunAsync(await BuildAsync(links, cleanIp), async (port, link) =>
             {
                 var r = await MeasureAsync(port, speedSlots, token);
                 try { onResult?.Invoke(link, r); } catch { }

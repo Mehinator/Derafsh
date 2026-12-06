@@ -83,11 +83,11 @@ namespace Derafsh.Client
                     CleanIpHint.Text = $"{Fa(r.Reachable)} آی‌پی جواب دادند و سریع‌ترین {r.BestIp} است، ولی در لیست آنلاین کانفیگ پشت کلودفلری نیست که با آن امتحان شود.";
                 }
                 else if (r.BestIp == null)
-                    CleanIpHint.Text = $"آی‌پی بهتری پیدا نشد: بدون آی‌پی تمیز {Fa(r.Baseline)} کانفیگ پشت کلودفلر سالم بود و هیچ آی‌پی بیشتر نداد. روی این اینترنت آی‌پی تمیز لازم نیست.";
+                    CleanIpHint.Text = $"آی‌پی بهتری پیدا نشد: بدون آی‌پی تمیز {Fa(r.Baseline)} کانفیگ پشت کلودفلر با سرعت کافی کار کرد و هیچ آی‌پی بیشتر نداد. روی این اینترنت آی‌پی تمیز لازم نیست.";
                 else
                 {
                     CleanIpEntry.Text = r.BestIp;
-                    CleanIpHint.Text = $"بهترین آی‌پی: {r.BestIp}، با {Fa(r.BestWorking)} کانفیگ سالم در برابر {Fa(r.Baseline)} بدون آی‌پی تمیز. برای استفاده «ذخیره‌ی آی‌پی» را بزنید.";
+                    CleanIpHint.Text = $"بهترین آی‌پی: {r.BestIp}، با {Fa(r.BestWorking)} کانفیگ سریع در برابر {Fa(r.Baseline)} بدون آی‌پی تمیز. برای استفاده «ذخیره‌ی آی‌پی» را بزنید.";
                 }
             }
             catch (OperationCanceledException) { CleanIpHint.Text = "جستجو لغو شد."; }

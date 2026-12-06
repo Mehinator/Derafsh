@@ -10,8 +10,10 @@ namespace Derafsh.Client
     // پیدا کردن آی‌پی تمیز کلودفلر روی همین اینترنت (تنظیمات، «پیدا کردن آی‌پی تمیز»). دو مرحله:
     //   ۱. حدود ۲۵۰ آی‌پی از رنج‌های کلودفلر، از بلوک‌های مختلف: اتصال و دست‌دادن TLS با هر کدوم (مستقیم، نه از راه VPN).
     //      آی‌پی‌ای که فیلتر بسته یا کنده، اینجا جواب نمی‌ده یا دیر جواب می‌ده؛ ۶ تای سریع‌تر می‌مونن.
-    //   ۲. کانفیگ‌های پشت کلودفلر لیست آنلاین با هر کدوم از اون ۶ تا واقعاً تست می‌شن (و یه بار بدون آی‌پی تمیز، برای مقایسه)؛
-    //      آی‌پی‌ای که بیشترین کانفیگ سالم رو داد پیشنهاد می‌شه، فقط اگه از بدون آی‌پی تمیز بهتر باشه.
+    //   ۲. کانفیگ‌های پشت کلودفلر لیست آنلاین با هر کدوم از اون ۶ تا واقعاً تست می‌شن، با سرعت دانلود (و یه بار بدون آی‌پی تمیز،
+    //      برای مقایسه)؛ آی‌پی‌ای پیشنهاد می‌شه که بیشترین کانفیگ «با سرعت کافی» (OkSpeed) رو داد، فقط اگه از بدون آی‌پی تمیز بهتر
+    //      باشه. فقط شمردن سالم‌ها کافی نبود: روی همراه اول (۶ دسامبر ۲۰۲۶) آی‌پی‌ای که ۱۳ سالم در برابر ۱۱ داد، دو کانفیگ کند اضافه
+    //      کرده بود و وصل شدن رو کندتر کرد (برنامه وقتی فقط سرور کند پیدا کرده، منتظر یه سرور سریع می‌مونه).
     // تست دستی روی همراه اول (۳ دسامبر ۲۰۲۶، ۵۷ کانفیگ پشت کلودفلر): بدون آی‌پی تمیز ۱۰ سالم، با بهترین آی‌پی ۱۸، با آی‌پی بد ۳.
     public static class CleanIpScanner
     {
@@ -58,19 +60,25 @@ namespace Derafsh.Client
 
             // ۲. کانفیگ‌های واقعی با هر آی‌پی (یه xray برای همه‌شون، مثل تست زاپاس‌ها)
             var configs = cloudflareConfigs.Take(MaxConfigs).ToList();
-            var all = configs.ToHashSet();
             progress.Report($"مرحله‌ی ۲ از ۲: {Fa(configs.Count)} کانفیگ پشت کلودفلر بدون آی‌پی تمیز تست می‌شوند…");
-            int baseline = (await ServerProbe.TestManyAsync(configs, 6, all, token, cleanIp: "")).Count;
+            int baseline = await GoodAsync(configs, "", token);
             string? best = null;
             int bestWorking = baseline;
             for (int i = 0; i < finalists.Count; i++)
             {
                 token.ThrowIfCancellationRequested();
-                progress.Report($"مرحله‌ی ۲ از ۲: آی‌پی {Fa(i + 1)} از {Fa(finalists.Count)} ({finalists[i]})… بهترین تا الان: {(best == null ? $"بدون آی‌پی تمیز، {Fa(bestWorking)} سالم" : $"{best}، {Fa(bestWorking)} سالم")}");
-                int working = (await ServerProbe.TestManyAsync(configs, 6, all, token, cleanIp: finalists[i])).Count;
+                progress.Report($"مرحله‌ی ۲ از ۲: آی‌پی {Fa(i + 1)} از {Fa(finalists.Count)} ({finalists[i]})… بهترین تا الان: {(best == null ? $"بدون آی‌پی تمیز، {Fa(bestWorking)} سریع" : $"{best}، {Fa(bestWorking)} سریع")}");
+                int working = await GoodAsync(configs, finalists[i], token);
                 if (working > bestWorking) { best = finalists[i]; bestWorking = working; }
             }
             return new Result(best, bestWorking, baseline, ips.Count, times.Count);
+        }
+
+        // چندتا از کانفیگ‌ها با این آی‌پی («» یعنی بدون آی‌پی تمیز) جواب می‌دن و دست‌کم OkSpeed دانلود می‌کنن
+        private static async Task<int> GoodAsync(List<string> configs, string cleanIp, CancellationToken token)
+        {
+            var results = await ServerProbe.MeasureManyAsync(configs, token, cleanIp: cleanIp);
+            return results.Values.Count(r => r.ping > 0 && r.speed >= MainPage.OkSpeed);
         }
 
         // اتصال TCP و دست‌دادن TLS با اسم یه سایت کلودفلر؛ میلی‌ثانیه، یا ۰ اگه نشد (۲٫۵ ثانیه)

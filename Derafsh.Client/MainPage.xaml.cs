@@ -1026,6 +1026,11 @@ namespace Derafsh.Client
                 // یه درخواست واقعی از داخل همین اتصال؛ سروری که فقط «وصل» می‌شه ولی اینترنت نمی‌ده قبول نیست
                 if (!await ConnectionGuard.ProbeAsync(8) && !await ConnectionGuard.ProbeAsync(8))
                     throw new Exception("سرور وصل شد ولی اینترنت از داخلش باز نشد.");
+                // یه دانلود کوتاه واقعی هم: بعضی سرورها تست رو رد می‌کنن و به درخواست کوچک جواب می‌دن، ولی درست بعد از وصل شدن بعد از
+                // چند کیلوبایت می‌ایستن (مثلاً «London 1» روی همراه اول، ۶ دسامبر ۲۰۲۶: وصل شد و دانلود صفر). سرور خودکار: سرور بعدی؛
+                // سرور انتخابی خود کاربر وصل می‌مونه (خودش خواسته)
+                if (_autoServer && await ConnectionGuard.MeasureSpeedAsync(XrayProc.SessionPort, maxSeconds: 5, maxBytes: 250_000) < MinUsefulSpeed)
+                    throw new Exception("سرور وصل شد ولی دانلود از داخلش رد نشد.");
 #if WINDOWS
                 EnableProxy();   // پروکسی سیستم فقط وقتی سرور واقعاً جواب داد؛ وگرنه اینترنت کاربر قطع می‌شد
 #endif

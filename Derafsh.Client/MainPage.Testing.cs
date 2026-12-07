@@ -285,6 +285,10 @@ namespace Derafsh.Client
         // همراه اول می‌مردن، «سرور مناسبی پیدا نشد» می‌اومد (گزارش مهران، ۷ دسامبر ۲۰۲۶). مثل ۱.۱۳، ۲۰ و ۵.
         private const int TargetWorking = 20, TargetFast = 5, DiscoverBatch = 24;
         private const string BackgroundTestText = "سرورهای دیگر در پس‌زمینه تست می‌شوند";
+        // وصلیم: همین‌قدر سالم (و ۲ تا سریع) برای زاپاس‌های نگهبان بسه؛ و بین دسته‌ها مکث. روی همراه اول تست تا ۲۰ سالم بعد از
+        // اتصال تقریباً کل لیست بود و سرعت خود کاربر رو پایین می‌آورد (۶ دسامبر ۲۰۲۶: حدود ۱۷۰ کیلوبایت بر ثانیه در برابر ۷۰۰ تا ۹۰۰)
+        private const int SparesWhenConnected = 10, FastSparesWhenConnected = 2;
+        private static readonly TimeSpan PauseWhenConnected = TimeSpan.FromSeconds(10);
 #if ANDROID
         private const int DiscoverBatches = 2;   // چندتا xray با هم
 #else
@@ -347,13 +351,18 @@ namespace Derafsh.Client
             {
                 using var sem = new SemaphoreSlim(DiscoverBatches);
                 var running = new List<Task>();
-                bool Enough() => !allLocations && found >= TargetWorking && fast >= TargetFast;
+                // وصل به سرور انتخابی خود کاربر: زاپاس لازم نیست (نگهبان عوضش نمی‌کنه؛ «تعویض سرور» خودش موقع لزوم تست می‌کنه)،
+                // و روی اینترنت ضعیف (مثل وای‌فای هتل) تست بقیه فقط پهنای باند رو می‌گیره
+                bool Enough() => !allLocations && (isConnected
+                    ? !_autoServer || (found >= SparesWhenConnected && fast >= FastSparesWhenConnected)
+                    : found >= TargetWorking && fast >= TargetFast);
                 foreach (var chunk in queue.Chunk(DiscoverBatch))
                 {
                     if (gen != _discoverGen || Enough()) { stoppedEarly = true; break; }
                     await sem.WaitAsync();
-                    // وصلیم (از اول، یا وسط همین تست وصل شدیم): یه دسته در هر لحظه، تا پهنای باند کاربر رو نگیره
+                    // وصلیم (از اول، یا وسط همین تست وصل شدیم): یه دسته در هر لحظه و بینشون مکث، تا پهنای باند کاربر رو نگیره
                     while (isConnected && running.Any(t => !t.IsCompleted)) await Task.WhenAny(running.Where(t => !t.IsCompleted));
+                    if (isConnected && running.Count > 0) await Task.Delay(PauseWhenConnected);
                     if (gen != _discoverGen || Enough()) { sem.Release(); stoppedEarly = true; break; }
                     running.Add(TestBatch(chunk));
                 }

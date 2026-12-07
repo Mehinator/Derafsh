@@ -77,6 +77,7 @@ namespace Derafsh.Client
             var now = DateTime.UtcNow;
             DateTime lastProbe = now, lastSpeed = now, lastUpkeep = now.AddSeconds(-105), lostAt = DateTime.MinValue;
             DateTime lastVideo = now.AddSeconds(-105);   // اولین تست ویدیو ۱۵ ثانیه بعد از وصل شدن
+            DateTime lastActive = now;                   // آخرین باری که برنامه‌های کاربر از اتصال استفاده کردن
             bool firstVideo = true;
             int slow = 0, videoFails = 0;
             bool lost = false;
@@ -111,13 +112,18 @@ namespace Derafsh.Client
                 }
 
                 bool pinned = Pinned;
+                // بیکار (هیچ برنامه‌ای اتصال رو لازم نداره، مثلاً گوشی توی جیب): بعد از ۳ دقیقه فقط هر ۵ دقیقه یه درخواست. هر درخواست رادیوی
+                // موبایل رو چند ثانیه بیدار نگه می‌داره؛ قبلاً هر ۳۰ ثانیه، که روی اینترنت موبایل باتری رو می‌خورد. وقتی برنامه‌ای چیزی
+                // بخواد و جواب نیاد (waiting)، مثل قبل همون لحظه درخواست می‌ره.
+                if (active) lastActive = now;
+                double probeEvery = active ? 10 : (now - lastActive).TotalMinutes < 3 ? 30 : 300;
                 if (flowing)
                 {
                     lastProbe = now;
                     if (pinned && lost) Lost?.Invoke(ReasonPinnedBack);
                     lost = false;
                 }
-                bool due = (now - lastProbe).TotalSeconds >= (active ? 10 : 30);
+                bool due = (now - lastProbe).TotalSeconds >= probeEvery;
                 bool urgent = (waiting || dropped) && (now - lastProbe).TotalSeconds >= 4;
                 if (!flowing && (due || urgent))
                 {

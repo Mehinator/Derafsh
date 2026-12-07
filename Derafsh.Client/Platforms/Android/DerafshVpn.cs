@@ -215,6 +215,7 @@ namespace Derafsh.Client
         private Timer? _statsTimer;
         private long _lastDown, _lastUp;
         private DateTime _lastAt;
+        private string _lastPosted = "";
         private static DerafshVpnService? s_current;
 
         // صفحه‌ی اصلی بعد از وصل شدن، شهر و کشور سرور رو اینجا می‌ده
@@ -241,16 +242,24 @@ namespace Derafsh.Client
             _statsTimer = new Timer(_ => UpdateNotification(), null, 1000, 1000);
         }
 
-        private void UpdateNotification()
+        // هر ثانیه سرعت توی اعلان؛ ولی فقط وقتی صفحه روشنه (کسی نمی‌بینه، و هر اعلان تازه کار سیستم و باتریه) و فقط وقتی چیزی عوض
+        // شده (مثلاً «۰ KB/s» ثابتِ بیکاری دوباره فرستاده نمی‌شه). پیغام‌ها (s_location) همیشه.
+        private void UpdateNotification() => UpdateNotification(force: false);
+
+        private void UpdateNotification(bool force)
         {
             if (!IsRunning) return;
             try
             {
+                if (!force && GetSystemService(PowerService) is PowerManager pm && !pm.IsInteractive) return;
                 var (down, up) = Hev.Stats();
                 var now = DateTime.UtcNow;
                 double secs = Math.Max(0.2, (now - _lastAt).TotalSeconds);
                 string speed = $"↓ {Speed((down - _lastDown) / secs)}   ↑ {Speed((up - _lastUp) / secs)}";
                 (_lastDown, _lastUp, _lastAt) = (down, up, now);
+                string key = $"{s_server}|{s_location}|{speed}";
+                if (!force && key == _lastPosted) return;
+                _lastPosted = key;
                 NotificationManagerCompat.From(this).Notify(NotificationId, BuildNotification(speed));
             }
             catch { }

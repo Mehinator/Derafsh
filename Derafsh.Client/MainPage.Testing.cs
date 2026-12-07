@@ -285,10 +285,21 @@ namespace Derafsh.Client
         // همراه اول می‌مردن، «سرور مناسبی پیدا نشد» می‌اومد (گزارش مهران، ۷ دسامبر ۲۰۲۶). مثل ۱.۱۳، ۲۰ و ۵.
         private const int TargetWorking = 20, TargetFast = 5, DiscoverBatch = 24;
         private const string BackgroundTestText = "سرورهای دیگر در پس‌زمینه تست می‌شوند";
-        // وصلیم: همین‌قدر سالم (و ۲ تا سریع) برای زاپاس‌های نگهبان بسه؛ و بین دسته‌ها مکث. روی همراه اول تست تا ۲۰ سالم بعد از
-        // اتصال تقریباً کل لیست بود و سرعت خود کاربر رو پایین می‌آورد (۶ دسامبر ۲۰۲۶: حدود ۱۷۰ کیلوبایت بر ثانیه در برابر ۷۰۰ تا ۹۰۰)
-        private const int SparesWhenConnected = 10, FastSparesWhenConnected = 2;
-        private static readonly TimeSpan PauseWhenConnected = TimeSpan.FromSeconds(10);
+        // وصلیم: همین‌قدر سالم (سرور فعلی و ۵ زاپاس، یکی سریع) برای نگهبان بسه؛ بین دسته‌ها ۲۰ ثانیه مکث؛ و با صفحه‌ی خاموش هیچ.
+        // نگهبان خودش هر وقت لازم شد از بقیه‌ی لیست سرور سالم پیدا می‌کنه. روی همراه اول (۳٪ سالم) هر هدف بزرگ‌تری یعنی تست تقریباً
+        // کل لیست بعد از هر اتصال: تست کامل ۷ دسامبر ۲۰۲۶ با هدف ۱۰ سالم، تست پس‌زمینه تمام ۱۰ دقیقه ادامه داشت، حتی بیکار
+        private const int SparesWhenConnected = 6, FastSparesWhenConnected = 1;
+        private static readonly TimeSpan PauseWhenConnected = TimeSpan.FromSeconds(20);
+
+        // صفحه‌ی گوشی روشنه؟ با صفحه‌ی خاموش (گوشی توی جیب) تست سرورهای دیگه بعد از اتصال فقط باتری می‌خوره
+        private static bool ScreenOn()
+        {
+#if ANDROID
+            return Android.App.Application.Context.GetSystemService(Android.Content.Context.PowerService) is not Android.OS.PowerManager pm || pm.IsInteractive;
+#else
+            return true;
+#endif
+        }
 #if ANDROID
         private const int DiscoverBatches = 2;   // چندتا xray با هم
 #else
@@ -354,7 +365,7 @@ namespace Derafsh.Client
                 // وصل به سرور انتخابی خود کاربر: زاپاس لازم نیست (نگهبان عوضش نمی‌کنه؛ «تعویض سرور» خودش موقع لزوم تست می‌کنه)،
                 // و روی اینترنت ضعیف (مثل وای‌فای هتل) تست بقیه فقط پهنای باند رو می‌گیره
                 bool Enough() => !allLocations && (isConnected
-                    ? !_autoServer || (found >= SparesWhenConnected && fast >= FastSparesWhenConnected)
+                    ? !_autoServer || !ScreenOn() || (found >= SparesWhenConnected && fast >= FastSparesWhenConnected)
                     : found >= TargetWorking && fast >= TargetFast);
                 foreach (var chunk in queue.Chunk(DiscoverBatch))
                 {

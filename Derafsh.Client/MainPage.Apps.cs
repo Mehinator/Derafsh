@@ -69,10 +69,13 @@ namespace Derafsh.Client
                                            .Where(Services.ConfigService.GoesThroughCloudflare).ToList();
             _scanCts = new CancellationTokenSource();
             CleanIpScanButton.Text = "لغو جستجو";
-            CleanIpHint.Text = "در حال امتحان آی‌پی‌های کلودفلر روی همین اینترنت…";
+            // اگه کاربر وسط جستجو از برنامه بیرون بره و حافظه‌ی گوشی کم باشه، اندروید برنامه رو می‌بنده و جستجو از دست می‌ره (روی گوشی
+            // مهران، ۷ دسامبر ۲۰۲۶، lmkd)؛ تا آخر جستجو این یادآوری زیر پیشرفتش می‌مونه
+            const string stay = "تا تمام شدن (حدود ۴ دقیقه) در برنامه بمانید؛ اگر بیرون بروید، ممکن است گوشی برنامه را ببندد.";
+            CleanIpHint.Text = $"در حال امتحان آی‌پی‌های کلودفلر روی همین اینترنت… {stay}";
             try
             {
-                var progress = new Progress<string>(text => { if (_scanCts != null) CleanIpHint.Text = text; });
+                var progress = new Progress<string>(text => { if (_scanCts != null) CleanIpHint.Text = $"{text} {stay}"; });
                 var token = _scanCts.Token;
                 var r = await Task.Run(() => CleanIpScanner.ScanAsync(cloudflare, progress, token), token);
                 if (r.Reachable == 0)

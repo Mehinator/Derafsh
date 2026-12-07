@@ -280,10 +280,10 @@ namespace Derafsh.Client
         // (ServerProbe). تا وقتی TargetWorking سرور سالم و TargetFast سرور سریع برای ویدیو پیدا نشده، تا ته لیست ادامه پیدا می‌کنه.
         // روی همراه اول (تست ۱۳ نوامبر ۲۰۲۶ از خود گوشی) فقط ۲۵ تا از ۵۰۰ جواب دادن، پراکنده توی لیست، و فقط چندتاشون سریع
         // بودن؛ قبلاً فقط ۱۲۰ تای اول تست می‌شد و برنامه می‌گفت سروری پیدا نشد. اگه مکانی انتخاب شده، فقط سرورهای همون‌جا.
-        // قبل از اتصال فقط تا TargetWorking سالم (TargetFast سریع)، به ترتیب بهترین‌ها؛ «اتصال» هم اولین سالمی رو که پیدا شد برمی‌داره.
-        // بعد از وصل شدن بقیه‌ی لیست آروم (یه xray) در پس‌زمینه تست می‌شه: برای زاپاس‌های نگهبان، ردیف مکان‌ها و گزارش‌ها.
-        // پیشنهاد مهران (۶ دسامبر ۲۰۲۶): روی همراه اول (۳٪ سالم) تست تا ۲۰ سالم یعنی عملاً هر ۵۰۰ تا قبل از اتصال.
-        private const int TargetWorking = 8, TargetFast = 3, DiscoverBatch = 24;
+        // تا TargetWorking سالم و TargetFast سریع، به ترتیب بهترین‌ها؛ «اتصال» منتظرش نمی‌مونه (نتیجه‌ها یکی‌یکی می‌رسن) و بعد از وصل
+        // شدن آروم (یه دسته در هر لحظه) ادامه پیدا می‌کنه. ۱.۱۴.۰ تا ۸ سالم می‌رفت: نگهبان زاپاس کمتری داشت و وقتی همون چندتا روی
+        // همراه اول می‌مردن، «سرور مناسبی پیدا نشد» می‌اومد (گزارش مهران، ۷ دسامبر ۲۰۲۶). مثل ۱.۱۳، ۲۰ و ۵.
+        private const int TargetWorking = 20, TargetFast = 5, DiscoverBatch = 24;
         private const string BackgroundTestText = "سرورهای دیگر در پس‌زمینه تست می‌شوند";
 #if ANDROID
         private const int DiscoverBatches = 2;   // چندتا xray با هم
@@ -292,6 +292,7 @@ namespace Derafsh.Client
 #endif
         // سرورهایی که روی همین اینترنت سالم بودن ولی یوتیوب رو باز نکردن: آخر صف انتخاب خودکار و زاپاس‌ها
         private readonly HashSet<string> NoYouTube = new();
+        private int _fullScanGen = -1;   // تست همه‌ی لیست (allLocations) که الان در جریانه؛ با قطع اتصال می‌ایسته
         private bool _discovering, _discoveryDone;   // _discoveryDone: یه بار تست تا آخر رفته (قبلش «هیچی جواب نداد» نشون داده نمی‌شه)
         private int _discoverGen;
         private ServerGroup? _onlineGroup;
@@ -302,6 +303,7 @@ namespace Derafsh.Client
         private async Task DiscoverAsync(bool fresh, bool allLocations = false)
         {
             int gen = ++_discoverGen;   // اجرای قبلی (اگه هنوز در جریانه) دیگه ردیف اضافه نمی‌کنه
+            if (allLocations) _fullScanGen = gen;
             var cloud = _configService.ParseFile(CloudPath, false).Select(s => s.Config).Distinct().Where(c => allLocations || Locations.Matches(c)).ToList();
             if (cloud.Count == 0)
             {
@@ -334,6 +336,7 @@ namespace Derafsh.Client
             int found = cloud.Count(c => _pingCache.TryGetValue(c, out var p) && p is > 0 and < NoReply);
             int fast = cloud.Count(c => _pingCache.TryGetValue(c, out var p) && p is > 0 and < NoReply && _speedCache.GetValueOrDefault(c, -1) >= VideoSpeed);
             int planned = queue.Count, done = 0;
+            bool stoppedEarly = false;   // با پیدا شدن سالم‌های کافی ایستاد، نه چون لیست تموم شد
 
             _discovering = true;
             UpdateOnlineHeader();
@@ -347,11 +350,11 @@ namespace Derafsh.Client
                 bool Enough() => !allLocations && found >= TargetWorking && fast >= TargetFast;
                 foreach (var chunk in queue.Chunk(DiscoverBatch))
                 {
-                    if (gen != _discoverGen || Enough()) break;
+                    if (gen != _discoverGen || Enough()) { stoppedEarly = true; break; }
                     await sem.WaitAsync();
                     // وصلیم (از اول، یا وسط همین تست وصل شدیم): یه دسته در هر لحظه، تا پهنای باند کاربر رو نگیره
                     while (isConnected && running.Any(t => !t.IsCompleted)) await Task.WhenAny(running.Where(t => !t.IsCompleted));
-                    if (gen != _discoverGen || Enough()) { sem.Release(); break; }
+                    if (gen != _discoverGen || Enough()) { sem.Release(); stoppedEarly = true; break; }
                     running.Add(TestBatch(chunk));
                 }
                 await Task.WhenAll(running);
@@ -402,7 +405,9 @@ namespace Derafsh.Client
                 if (gen == _discoverGen)
                 {
                     _discovering = false;
-                    _discoveryDone = true;
+                    // «تا ته لیست رفته» فقط وقتی واقعاً همه تست شدن؛ وگرنه اگه این سالم‌ها بعداً بمیرن، «اتصال» بقیه‌ی لیست رو تست
+                    // می‌کنه، نه اینکه فوراً بگه «سرور مناسبی پیدا نشد» (۱.۱۴.۰)
+                    _discoveryDone = !stoppedEarly;
                     NetworkHistory.Save();
                     CommunityReports.Save();
                     if (isConnected) _ = CommunityReports.SendAsync();

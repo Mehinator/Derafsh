@@ -90,7 +90,6 @@ namespace Derafsh.Client
             {
                 isConnected = true;
                 _autoServer = !ConnectionGuard.Pinned;   // سرور رو خود کاربر انتخاب کرده بود؟ (پایین، بعد از لود لیست)
-                _scanAllWhenDone = _autoServer;   // وصلیم: بعد از تست اول، بقیه‌ی لیست هم آروم در پس‌زمینه (نه با سرور انتخابی دستی)
                 SetConnState(ConnState.Connected, Preferences.Default.Get("connected_name", "") + "  ·  VPN روشن است");
                 SendReportsSoon();
             }
@@ -732,17 +731,6 @@ namespace Derafsh.Client
             StatusLabel.Text = isConnected
                 ? "از این به بعد اگر این سرور قطع یا کند شود، درفش خودش به سرور سالم دیگری می‌رود."
                 : "سرور خودکار انتخاب می‌شود: سریع‌ترین سروری که روی این اینترنت جواب بدهد.";
-            ScanRestInBackground();   // زاپاس‌ها از حالا لازم‌ان
-        }
-
-        // وصلیم و سرور خودکاره: بقیه‌ی لیست آروم در پس‌زمینه (زاپاس‌های نگهبان، ردیف مکان‌ها، گزارش‌ها). با سرور انتخابی دستی نه:
-        // نگهبان عوضش نمی‌کنه، و روی اینترنت ضعیف (مثل وای‌فای هتل) تست ۵۰۰تایی پهنای باند رو می‌گیره؛ صفحه‌ی «سرورها» یا
-        // «خودکار» راهش می‌اندازن.
-        private void ScanRestInBackground()
-        {
-            if (!isConnected || !_autoServer) return;
-            if (_discovering || _isUpdating) _scanAllWhenDone = true;
-            else _ = DiscoverAsync(fresh: false, allLocations: true);
         }
 
         private void ToggleFavorite(Server s)
@@ -906,15 +894,25 @@ namespace Derafsh.Client
         {
             SetConnState(ConnState.Finding);
             var sw = Stopwatch.StartNew();
+            bool retested = false;
             while (!_cancelFind)
             {
                 var working = WorkingServers();
                 // روی اینترنت‌هایی مثل همراه اول بیشتر سرورها خیلی کندن (حدود ۵ کیلوبایت بر ثانیه، ویدیو می‌ایسته)؛ تا وقتی
                 // تست ادامه داره، تا ۴۰ ثانیه صبر برای یه سرور سریع، وگرنه همون کندها
-                bool onlySlow = working.Any() && SpeedBucket(_speedCache.GetValueOrDefault(working[0].Config, -1)) == 2;
+                int bucket = working.Any() ? SpeedBucket(_speedCache.GetValueOrDefault(working[0].Config, -1)) : 3;
+                bool onlySlow = bucket == 2;
                 if (onlySlow && _discovering && sw.Elapsed < TimeSpan.FromSeconds(40))
                 {
                     SetConnState(ConnState.Finding, "فقط سرورهای کند جواب داده‌اند؛ دنبال یک سرور سریع‌تر…");
+                    await Task.Delay(700);
+                    continue;
+                }
+                // نتیجه‌ها یکی‌یکی می‌رسن؛ اولین سرور سالم اگه برای ویدیو کنده یا یوتیوب رو باز نمی‌کنه، تا ۱۵ ثانیه صبر برای یه بهتر.
+                // ۱.۱۴.۰ فوراً همون اولی رو برمی‌داشت و سرورهای متوسط وسط کار قطع می‌شدن؛ ۱.۱۳ آخر هر دسته بهترین رو برمی‌داشت.
+                bool weak = working.Any() && (bucket == 1 || NoYouTube.Contains(working[0].Config));
+                if (weak && _discovering && sw.Elapsed < TimeSpan.FromSeconds(15))
+                {
                     await Task.Delay(700);
                     continue;
                 }
@@ -926,6 +924,8 @@ namespace Derafsh.Client
                 }
                 bool searching = _discovering || _isUpdating;
                 if (!searching && !_discoveryDone) { _ = DiscoverAsync(fresh: false); searching = true; }
+                // کل لیست قبلاً تست شده و هیچی سالم نمونده (مثلاً همون سالم‌ها یکی‌یکی مردن): یه بار همه از نو، بعد «پیدا نشد»
+                if (!searching && !retested && !working.Any()) { retested = true; _ = DiscoverAsync(fresh: true); searching = true; }
                 if (!searching || sw.Elapsed > TimeSpan.FromMinutes(3))
                 {
                     // توی مکان انتخابی هیچی جواب نداد: کل همون کشور، یا هر کشوری
@@ -1046,7 +1046,6 @@ namespace Derafsh.Client
                 ConnectionGuard.Pinned = !_autoServer;   // سرور انتخابی خود کاربر: نگهبان عوضش نمی‌کنه
                 StartGuard();
                 UpdatePool();
-                ScanRestInBackground();
                 SendReportsSoon();
                 if (_listDownloadFailed) _ = FetchListThroughServerAsync();
                 if (_updateTag == null) _ = CheckForUpdateAsync();   // شاید گیت‌هاب قبل از اتصال جواب نداده بود
@@ -1096,6 +1095,15 @@ namespace Derafsh.Client
 #endif
             isConnected = false;
             if (_autoServer) _currentServer = null;
+            // تست همه‌ی لیست (صفحه‌ی «سرورها») بعد از قطع اتصال ادامه پیدا نکنه
+            _scanAllWhenDone = false;
+            if (_discovering && _fullScanGen == _discoverGen)
+            {
+                _discoverGen++;
+                _discovering = false;
+                UpdateOnlineHeader();
+                UpdateEmptyState();
+            }
             SetConnState(ConnState.Disconnected);
             UpdateHome();
         }

@@ -1,5 +1,12 @@
 {
- "accepted": {},
+ "accepted": {
+  "persianvpnhub": {
+   "added": "2026-12-08",
+   "fails": 0,
+   "name": "persianvpnhub",
+   "ok_at_check": 12
+  }
+ },
  "offset": 0,
  "pending": {},
  "rejected": {},

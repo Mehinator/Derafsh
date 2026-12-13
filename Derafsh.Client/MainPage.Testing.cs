@@ -357,7 +357,10 @@ namespace Derafsh.Client
             UpdateOnlineHeader();
             UpdateEmptyState();
             UpdateHome();
-            StatusLabel.Text = $"در حال پیدا کردن سرورهای سالم روی این اینترنت · {Fa(found)} پیدا شد";
+            // وصلیم (مثلاً اینترنت وسط کار عوض شد): متن تست پس‌زمینه، نه «در حال پیدا کردن…» که تا آخر روی صفحه می‌موند
+            if (!isConnected) StatusLabel.Text = $"در حال پیدا کردن سرورهای سالم روی این اینترنت · {Fa(found)} پیدا شد";
+            else if (!_connecting && (StatusLabel.Text.Length == 0 || StatusLabel.Text.StartsWith(BackgroundTestText)))
+                StatusLabel.Text = $"{BackgroundTestText} · {Fa(found)} سالم";
             try
             {
                 using var sem = new SemaphoreSlim(DiscoverBatches);

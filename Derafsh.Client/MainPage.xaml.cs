@@ -95,6 +95,7 @@ namespace Derafsh.Client
             }
 #endif
             StartUpdateChecks();
+            Connectivity.Current.ConnectivityChanged += OnConnectivityChanged;
             MainThread.BeginInvokeOnMainThread(async () =>
             {
                 LoadConfigs();
@@ -115,6 +116,43 @@ namespace Derafsh.Client
                 if (!File.Exists(CloudPath) || File.GetLastWriteTime(CloudPath) < DateTime.Now.AddHours(-2)) await UpdateOnlineConfigs();
                 else await DiscoverAsync(fresh: false);
             });
+        }
+
+        // ---------- عوض شدن اینترنت ----------
+        // مثلاً از وای‌فای به اینترنت موبایل: نتیجه‌ی تست‌ها مال اینترنت قبلیه و روی این یکی معمولاً جواب نمی‌دن. قبلاً برنامه این رو
+        // نمی‌فهمید، «اتصال» سراغ همون سرورها می‌رفت و اولش «سرور مناسبی پیدا نشد» می‌اومد (گزارش مهران، ۱۳ دسامبر ۲۰۲۶)، و نتیجه‌های
+        // تازه هم به اسم اینترنت قبلی ثبت می‌شدن. حالا با هر تغییر شبکه (چند ثانیه بعد، وقتی جا افتاد) اینترنت دوباره شناخته می‌شه و
+        // اگه واقعاً عوض شده بود، تست‌های قبلی کنار می‌رن و روی اینترنت تازه از نو تست می‌شه (به ترتیب سالم‌های همین اینترنت).
+        private Task? _networkCheck;
+        private CancellationTokenSource? _networkDebounce;
+
+        private void OnConnectivityChanged(object? sender, ConnectivityChangedEventArgs e) => MainThread.BeginInvokeOnMainThread(() =>
+        {
+            _networkDebounce?.Cancel();
+            var cts = _networkDebounce = new CancellationTokenSource();
+            _networkCheck = CheckNetworkAsync(cts.Token);
+        });
+
+        private async Task CheckNetworkAsync(CancellationToken token)
+        {
+            try { await Task.Delay(2500, token); } catch (OperationCanceledException) { return; }
+            string before = NetworkHistory.NetworkKey;
+            await NetworkHistory.DetectAsync(force: true);
+            string now = NetworkHistory.NetworkKey;
+            if (token.IsCancellationRequested || now == before || now == "unknown") return;
+            var cloud = _configService.ParseFile(CloudPath, false).Select(s => s.Config).ToHashSet();
+            foreach (var c in cloud) { _pingCache.Remove(c); _speedCache.Remove(c); NoYouTube.Remove(c); }
+            _discoverGen++;   // تستی که روی اینترنت قبلی در جریان بود دیگه نتیجه ثبت نکنه
+            _discovering = false;
+            _discoveryDone = false;
+            _retryRound = 0;
+            LoadConfigs();
+            UpdateOnlineHeader();
+            UpdateEmptyState();
+            UpdateHome();
+            string name = NetworkHistory.NetworkName.Length > 0 ? $" ({NetworkHistory.NetworkName})" : "";
+            if (!isConnected) StatusLabel.Text = $"اینترنت عوض شد{name}؛ سرورها روی اینترنت تازه تست می‌شوند…";
+            _ = DiscoverAsync(fresh: false);
         }
 
         // ---------- چیدمان و جابه‌جایی بین دو صفحه ----------
@@ -201,9 +239,10 @@ namespace Derafsh.Client
                 $"وضعیت: {(isConnected ? "وصل" + (_currentServer != null ? " به " + _currentServer.City : "") : "وصل نیست")}",
                 $"تکه‌تکه کردن TLS: {(SessionConfig.FragmentTls ? "روشن" : "خاموش")}",
                 $"آی‌پی تمیز کلودفلر: {(SessionConfig.CleanIp.Length > 0 ? "دارد" : "ندارد")}",
-                "— مشکل را این پایین بنویسید —",
-                "",
-            });
+            }.Concat(ConnectionGuard.RecentEvents.Count > 0
+                ? new[] { "— رویدادهای اخیر اتصال —" }.Concat(ConnectionGuard.RecentEvents)
+                : Array.Empty<string>())
+             .Concat(new[] { "— مشکل را این پایین بنویسید —", "" }));
             try { await Clipboard.Default.SetTextAsync(text); } catch { }
             if (await DisplayAlertAsync("گزارش مشکل",
                     "اطلاعات برنامه کپی شد. در ربات درفش متن کپی‌شده را بچسبانید و مشکل را زیرش بنویسید. اگر تلگرام باز نشد، اول وصل شوید.",
@@ -870,6 +909,12 @@ namespace Derafsh.Client
             _connecting = true; _cancelFind = false;
             try
             {
+                // اینترنت همین الان عوض شده: اول بفهمه کدوم اینترنته، وگرنه سراغ سرورهای اینترنت قبلی می‌رفت
+                if (_networkCheck is { IsCompleted: false } check)
+                {
+                    SetConnState(ConnState.Finding, "اینترنت عوض شده؛ در حال شناختن اینترنت تازه…");
+                    await check;
+                }
                 if (!_autoServer && _currentServer != null) { await ConnectToAsync(_currentServer, quiet: false); return; }
 
                 // خودکار: اگه سرور انتخاب‌شده بعد از وصل شدن جواب نداد، سرور بعدی (تا سه تا)

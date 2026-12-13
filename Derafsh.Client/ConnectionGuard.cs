@@ -59,6 +59,19 @@ namespace Derafsh.Client
         private Task _upkeep = Task.CompletedTask;
         private int _fileGen;
 
+        // آخرین رویدادهای نگهبان (ساعت، دلیل، سرور تازه)، برای «گزارش مشکل»: قطع شدن‌های گاه‌به‌گاه بدون این قابل بررسی نبود
+        // (گزارش مهران، ۱۳ دسامبر ۲۰۲۶: «گاهی بعد از یه مدتی قطع می‌شه»). روی اندروید نگهبان توی سرویس VPN همین پروسه‌ست.
+        private static readonly List<string> s_events = new();
+        public static IReadOnlyList<string> RecentEvents { get { lock (s_events) return s_events.ToList(); } }
+        private static void Log(string text)
+        {
+            lock (s_events)
+            {
+                s_events.Add($"{DateTime.Now:HH:mm:ss} {text}");
+                if (s_events.Count > 20) s_events.RemoveAt(0);
+            }
+        }
+
         public event Action<Spare, string>? Switched;   // به این سرور رفت و جواب داد (دلیل)
         public event Action<string>? Lost;              // باید عوض می‌شد ولی سروری جواب نداد (نگهبان به کارش ادامه می‌ده)
 
@@ -132,7 +145,11 @@ namespace Derafsh.Client
                     if (pinned)
                     {
                         // سرور انتخابی کاربر: فقط خبر، یه بار وقتی جواب نمی‌ده و یه بار وقتی دوباره جواب داد
-                        if (answers == lost) Lost?.Invoke(answers ? ReasonPinnedBack : ReasonPinned);
+                        if (answers == lost)
+                        {
+                            Log(answers ? "سرور انتخابی دوباره جواب داد" : "سرور انتخابی جواب نداد");
+                            Lost?.Invoke(answers ? ReasonPinnedBack : ReasonPinned);
+                        }
                         lost = !answers;
                         continue;
                     }
@@ -227,6 +244,7 @@ namespace Derafsh.Client
                     if (alive.Count == 0 && batch.Count >= 3 && !await InternetUpAsync())
                     {
                         if (engineChanged && File.Exists(CurrentConfigPath)) try { await _switchTo(new Spare("", "", CurrentConfigPath)); } catch { }
+                        Log($"{reason}: اینترنت خود دستگاه قطع بود");
                         Lost?.Invoke(ReasonOffline);
                         return false;
                     }
@@ -278,6 +296,7 @@ namespace Derafsh.Client
                 }
                 if (engineChanged && File.Exists(CurrentConfigPath))
                     try { await _switchTo(new Spare("", "", CurrentConfigPath)); } catch { }
+                Log($"{reason}: سرور سالم دیگری پیدا نشد ({tried.Count} تست شد)");
                 Lost?.Invoke(reason);
                 return false;
 
@@ -285,6 +304,7 @@ namespace Derafsh.Client
                 {
                     try { File.Copy(path, CurrentConfigPath, overwrite: true); } catch { }
                     lock (_readyLock) _ready = _ready.Where(x => x.Link != c.Link).ToList();
+                    Log($"{reason}: رفت به {spare.Name}");
                     Switched?.Invoke(spare, reason);
                 }
             }

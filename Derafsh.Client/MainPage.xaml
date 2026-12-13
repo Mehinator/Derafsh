@@ -149,8 +149,10 @@
         <!-- A new version is on GitHub: one quiet line, the gold stays on Connect -->
         <Border x:Name="UpdateBanner" Grid.Row="1" IsVisible="False" Style="{StaticResource Card}" Stroke="{StaticResource Accent}"
                 Margin="16,10,16,0" Padding="14,8" MaximumWidthRequest="880">
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
                 <Label x:Name="UpdateText" VerticalOptions="Center" LineBreakMode="WordWrap" MaxLines="2" />
+                <!-- What changed: the bullets of the release's Telegram section -->
+                <Label x:Name="UpdateNotes" Grid.Row="1" Grid.ColumnSpan="3" Style="{StaticResource OptionLabel}" IsVisible="False" />
                 <Button Grid.Column="1" Text="دانلود" Style="{StaticResource SecondaryButton}" Clicked="OnUpdateDownloadClicked" VerticalOptions="Center"
                         ToolTipProperties.Text="فایل نسخه‌ی تازه‌ی مخصوص همین دستگاه را از گیت‌هاب دانلود می‌کند" />
                 <Button Grid.Column="2" Text="بعداً" Style="{StaticResource SecondaryButton}" BorderColor="Transparent" Clicked="OnUpdateLaterClicked" VerticalOptions="Center"

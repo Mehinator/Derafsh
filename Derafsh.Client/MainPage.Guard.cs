@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Derafsh.Client.Models;
 
 namespace Derafsh.Client
@@ -216,10 +217,26 @@ namespace Derafsh.Client
                     _updateUrl = url;
                     _updateTag = tag;
                     UpdateText.Text = $"نسخه‌ی تازه‌ی درفش آمده: {latest.ToString(3)}";
+                    string notes = ReleaseHighlights(root.TryGetProperty("body", out var body) ? body.GetString() : null);
+                    UpdateNotes.Text = notes;
+                    UpdateNotes.IsVisible = notes.Length > 0;
                     UpdateBanner.IsVisible = true;
                 }
             }
             catch { }
+        }
+
+        // چه چیزهایی عوض شده: همان خط‌های «•» بخش تلگرام یادداشت‌های ریلیز، بدون عنوان و نشانه‌های مارک‌داون
+        internal static string ReleaseHighlights(string? body)
+        {
+            var m = Regex.Match(body ?? "", @"<!--\s*telegram\s*-->(.*?)<!--\s*/telegram\s*-->", RegexOptions.Singleline);
+            if (!m.Success) return "";
+            var bullets = m.Groups[1].Value.Split('\n')
+                .Select(l => l.Trim())
+                .Where(l => l.StartsWith('•') || l.StartsWith("- "))
+                .Select(l => "• " + Regex.Replace(l.TrimStart('•', '-', ' '), @"\*\*|`|\[([^\]]+)\]\([^)]*\)", "$1").Trim())
+                .Take(4);
+            return string.Join("\n", bullets);
         }
 
         private async void OnUpdateDownloadClicked(object sender, EventArgs e)

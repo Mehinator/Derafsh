@@ -12,6 +12,7 @@ namespace Derafsh.Client
             if (!_optionsReady) return;
             WinUI.Tunnel.Enabled = e.Value;
             ShowTunnelHint();
+            ShowSites();   // متن لیست سایت‌ها: برای کدوم برنامه‌ها
             if (!isConnected || _connecting) return;
             if (e.Value && !WinUI.Tunnel.IsElevated)
             {

@@ -48,7 +48,8 @@
 
 - **برنامه‌ها و سایت‌های ایرانی بدون VPN** (پیش‌فرض روشن): سایت‌های ایرانی (دامنه‌ی ‎.ir‎، چند سایت پرکاربرد مثل دیجی‌کالا و آپارات، و IPهای ایران) با اینترنت خود دستگاه باز می‌شوند؛ بانک‌ها و درگاه پرداخت فقط IP ایران را قبول می‌کنند. در اندروید، برنامه‌های ایرانی و بانکی هم خودکار بدون VPN می‌مانند.
 - **انتخاب برنامه‌ها** (اندروید): خودتان انتخاب کنید کدام برنامه‌ها از VPN استفاده کنند. دو حالت دارد: «همه‌ی برنامه‌ها با VPN، جز آن‌هایی که خاموش کنید» یا «فقط برنامه‌هایی که روشن کنید با VPN».
-- **سایت‌ها و VPN** (ویندوز و اندروید): آدرس سایت را بنویسید (مثلاً chatgpt.com)، نه آی‌پی؛ زیردامنه‌هایش هم حساب می‌شوند. دو حالت: «همه‌ی سایت‌ها با VPN، جز این‌ها» (مثلاً سایتی که با آی‌پی خارج باز نمی‌شود) یا «فقط این سایت‌ها با VPN» (بقیه با اینترنت خود دستگاه، سریع‌تر). روی ویندوز برای برنامه‌هایی که از پروکسی ویندوز استفاده می‌کنند، مثل مرورگرها.
+- **سایت‌ها و VPN** (ویندوز و اندروید): آدرس سایت را بنویسید (مثلاً chatgpt.com)، نه آی‌پی؛ زیردامنه‌هایش هم حساب می‌شوند. دو حالت: «همه‌ی سایت‌ها با VPN، جز این‌ها» (مثلاً سایتی که با آی‌پی خارج باز نمی‌شود) یا «فقط این سایت‌ها با VPN» (بقیه با اینترنت خود دستگاه، سریع‌تر). روی ویندوز برای برنامه‌هایی که از پروکسی ویندوز استفاده می‌کنند، مثل مرورگرها؛ با «حالت تونل» برای همه‌ی برنامه‌ها.
+- **حالت تونل** (فقط ویندوز، آزمایشی): همه‌ی برنامه‌های ویندوز از VPN می‌روند، نه فقط آن‌هایی که پروکسی ویندوز را می‌خوانند (مثل تلگرام دسکتاپ، بازی‌ها و ابزارهای برنامه‌نویسی). درفش یک کارت شبکه‌ی مجازی (Wintun) می‌سازد و برای همین ویندوز موقع اتصال اجازه‌ی مدیر می‌خواهد؛ درفش با دسترسی مدیر دوباره باز می‌شود و خودش وصل می‌شود. جواب DNS برنامه‌ها ساختگی و فوری است و اسم سایت را خود سرور پیدا می‌کند. موقع قطع اتصال کارت شبکه و مسیرها برداشته می‌شوند. مراحل روشن و خاموش شدن در `Core\tunnel-log.txt` کنار برنامه نوشته می‌شود (برای «گزارش مشکل»).
 - **فقط سرورهایی که Gemini (هوش مصنوعی گوگل) را باز می‌کنند**: هم سروری که وصل می‌شوید و هم سرورهای زاپاس Gemini را باز می‌کنند.
 - **لینک اشتراک (QR)** برای آیفون و برنامه‌های دیگر، و **کانال تلگرام درفش** ([@DERAFSHVPN](https://t.me/DERAFSHVPN)).
 - **گزارش مشکل:** اطلاعاتی که برای بررسی لازم است (نسخه، اینترنت، تعداد سرورهای تست‌شده و سالم، سن لیست؛ بدون IP و بدون لینک کانفیگ‌ها) کپی می‌شود و ربات درفش ([@DERAFSH_VPN_bot](https://t.me/DERAFSH_VPN_bot)) باز می‌شود؛ متن را بچسبانید و مشکل را بنویسید.
@@ -206,6 +207,7 @@ The config collector: `pip install requests` then `python collector.py`.
 | `Derafsh.Client/Platforms/Android/DerafshVpn.cs` | Android VPN: TUN → hev-socks5-tunnel → Xray SOCKS |
 | `Derafsh.Client/SiteRouting.cs` | the user's site list (all but these / only these through the VPN), turned into Xray routing rules |
 | `Derafsh.Client/Platforms/Windows/SelfUpdate.cs` | in-place Windows update: resumable download, sha256 check, file swap, restart |
+| `Derafsh.Client/Platforms/Windows/Tunnel.cs` | tunnel mode: a second Xray with a TUN inbound (Wintun) in front of the connection port, fake DNS, admin restart, step log |
 | `collector.py`, `.github/workflows/update_configs.yml` | the 2-hourly config collector |
 | `iran_reports.py`, `Derafsh.Client/CommunityReports.cs` | anonymous test results from the app (ASN + short config hash, sent through the tunnel) and the per-network hints built from them |
 | `bot/worker.js`, `.github/workflows/bot.yml` | Telegram bot and report endpoint on Cloudflare Workers (Durable Object + D1) |

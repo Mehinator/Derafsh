@@ -44,6 +44,8 @@ namespace Derafsh.Client.WinUI
         private static string LogPath => Path.Combine(CoreDir, "tunnel-log.txt");
         private static string XrayLog => Path.Combine(CoreDir, "tunnel-xray.log");
         private static string AccessLog => Path.Combine(CoreDir, "tunnel-access.log");
+        // لاگ کامل xray (هر اتصال) فقط وقتی فایل Core/tunnel-debug هست؛ وگرنه فقط هشدارها. tunnel-log.txt همیشه نوشته می‌شه
+        private static bool Verbose => File.Exists(Path.Combine(CoreDir, "tunnel-debug"));
         private static string ConfigPath => Path.Combine(CoreDir, "tunnel.json");
 
         public static bool IsTunnelProcess(int pid) { lock (s_lock) return s_proc is { } p && SafeId(p) == pid; }
@@ -369,7 +371,7 @@ namespace Derafsh.Client.WinUI
             if (self.Length > 0) { direct.Add(Path.GetFileNameWithoutExtension(self)); direct.Add(Slash(self)); }
             var config = new JsonObject
             {
-                ["log"] = new JsonObject { ["loglevel"] = "info", ["error"] = XrayLog, ["access"] = AccessLog },
+                ["log"] = Verbose ? new JsonObject { ["loglevel"] = "info", ["error"] = XrayLog, ["access"] = AccessLog } : new JsonObject { ["loglevel"] = "warning", ["error"] = XrayLog },
                 ["inbounds"] = new JsonArray(new JsonObject
                 {
                     ["tag"] = "tun",
@@ -471,7 +473,7 @@ namespace Derafsh.Client.WinUI
         {
             try
             {
-                if (!File.Exists(AccessLog)) { Log("(tunnel-access.log missing)"); return; }
+                if (!Verbose || !File.Exists(AccessLog)) return;
                 var all = ReadShared(AccessLog).Split('\n').Where(l => l.Contains("accepted")).ToList();
                 int Count(string tag) => all.Count(l => l.Contains("-> " + tag + "]"));
                 Log($"access log: {all.Count} connections · derafsh {Count("derafsh")} · direct {Count("direct")} · dns-out {Count("dns-out")} · block {Count("block")}");

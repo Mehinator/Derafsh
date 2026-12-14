@@ -285,7 +285,7 @@
                         <Grid x:Name="TunnelRow" ColumnDefinitions="Auto,*" ColumnSpacing="4" IsVisible="False">
                             <CheckBox x:Name="TunnelCheck" Color="{StaticResource TextSecondary}" VerticalOptions="Center" CheckedChanged="OnTunnelChanged"
                                       SemanticProperties.Description="حالت تونل: همه‌ی برنامه‌های ویندوز از VPN" />
-                            <Label Grid.Column="1" Text="حالت تونل: همه‌ی برنامه‌های ویندوز از VPN، نه فقط مرورگرها" Style="{StaticResource OptionLabel}">
+                            <Label Grid.Column="1" Text="حالت تونل (آزمایشی): همه‌ی برنامه‌های ویندوز از VPN، نه فقط مرورگرها" Style="{StaticResource OptionLabel}">
                                 <Label.GestureRecognizers>
                                     <TapGestureRecognizer Tapped="OnTunnelLabelTapped" />
                                 </Label.GestureRecognizers>

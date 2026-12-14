@@ -3,8 +3,8 @@ using Microsoft.UI.Windowing;
 
 namespace Derafsh.Client.WinUI
 {
-    // آیکون درفش کنار ساعت ویندوز: کمینه کردن پنجره، برنامه رو اونجا می‌بره (از نوار وظیفه برمی‌داره) و اتصال روشن
-    // می‌مونه. کلیک روی آیکون پنجره رو برمی‌گردونه؛ راست‌کلیک: «نمایش درفش» و «خروج». با Shell_NotifyIcon خود ویندوز،
+    // آیکون درفش کنار ساعت ویندوز: کمینه کردن یا ضربدر پنجره، برنامه رو اونجا می‌بره (از نوار وظیفه برمی‌داره) و اتصال
+    // روشن می‌مونه (ضربدر از ۱۴ دسامبر ۲۰۲۶، خواسته‌ی مهران، مثل تلگرام دسکتاپ و v2rayN؛ قبلاً درفش رو کامل می‌بست). کلیک روی آیکون پنجره رو برمی‌گردونه؛ راست‌کلیک: «نمایش درفش» و «خروج». با Shell_NotifyIcon خود ویندوز،
     // بدون بسته‌ی اضافه؛ پیام‌های آیکون از راه subclass همون پنجره‌ی برنامه می‌رسن.
     internal static class Tray
     {
@@ -19,12 +19,13 @@ namespace Derafsh.Client.WinUI
         private static Microsoft.UI.Dispatching.DispatcherQueue? s_dispatcher;
         private static SubclassProc? s_proc;   // نگه داشته می‌شه تا جمع‌آوری نشه
         private static uint s_taskbarCreated;
-        private static bool s_added;
+        private static bool s_added, s_exiting;
 
         public static void Attach(Microsoft.UI.Xaml.Window window)
         {
             s_hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
             s_appWindow = window.AppWindow;
+            s_appWindow.Closing += OnClosing;
             s_dispatcher = window.DispatcherQueue;
             string exe = Environment.ProcessPath ?? "";
             if (ExtractIconEx(exe, 0, out _, out s_icon, 1) == 0 || s_icon == IntPtr.Zero) s_icon = LoadIcon(IntPtr.Zero, (IntPtr)32512);
@@ -40,8 +41,18 @@ namespace Derafsh.Client.WinUI
             s_added = Shell_NotifyIcon(NIM_ADD, ref data);
         }
 
+        // ضربدر (یا Alt+F4): کنار ساعت، نه بستن. بدون آیکون کنار ساعت (مثلاً اکسپلورر نبود) راهی برای برگشتن نیست: همون بستن کامل
+        private static void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
+        {
+            if (s_exiting || !s_added) return;
+            args.Cancel = true;
+            HideToTray();
+        }
+
+        // قبل از هر خروج کامل صدا زده می‌شه («خروج»، به‌روزرسانی، باز شدن با دسترسی مدیر)
         public static void Remove()
         {
+            s_exiting = true;
             if (!s_added) return;
             var data = Data(0);
             Shell_NotifyIcon(NIM_DELETE, ref data);
@@ -88,13 +99,13 @@ namespace Derafsh.Client.WinUI
         {
             if (s_appWindow == null) return;
             s_appWindow.Hide();
-            // بار اول بگه کجا رفت
-            if (!Preferences.Default.Get("tray_hint_shown", false) && s_added)
+            // بار اول بگه کجا رفت (کلید تازه: کسی که قبلاً با کمینه کردن دیده بود، تغییر ضربدر رو هم یه بار ببینه)
+            if (!Preferences.Default.Get("tray_close_hint_shown", false) && s_added)
             {
-                Preferences.Default.Set("tray_hint_shown", true);
+                Preferences.Default.Set("tray_close_hint_shown", true);
                 var data = Data(NIF_INFO);
                 data.szInfoTitle = "درفش اینجاست";
-                data.szInfo = "اتصال روشن می‌ماند. برای باز کردن روی آیکون بزنید؛ برای خروج راست‌کلیک کنید.";
+                data.szInfo = "اگر وصل باشید، اتصال روشن می‌ماند. برای باز کردن روی آیکون بزنید؛ برای بستن کامل، راست‌کلیک و «خروج».";
                 Shell_NotifyIcon(NIM_MODIFY, ref data);
             }
         }
@@ -128,6 +139,7 @@ namespace Derafsh.Client.WinUI
         // خروج کامل: پروکسی ویندوز برمی‌گرده، xray بسته می‌شه، آیکون برداشته می‌شه
         private static void Exit()
         {
+            s_exiting = true;
             MainPage.CleanupOnExit();
             Remove();
             Microsoft.Maui.Controls.Application.Current?.Quit();

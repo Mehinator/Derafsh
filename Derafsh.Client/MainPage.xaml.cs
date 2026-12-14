@@ -239,6 +239,7 @@ namespace Derafsh.Client
                 $"وضعیت: {(isConnected ? "وصل" + (_currentServer != null ? " به " + _currentServer.City : "") : "وصل نیست")}",
                 $"تکه‌تکه کردن TLS: {(SessionConfig.FragmentTls ? "روشن" : "خاموش")}",
                 $"آی‌پی تمیز کلودفلر: {(SessionConfig.CleanIp.Length > 0 ? "دارد" : "ندارد")}",
+                $"سایت‌ها: {DescribeSites()}",
             }.Concat(ConnectionGuard.RecentEvents.Count > 0
                 ? new[] { "— رویدادهای اخیر اتصال —" }.Concat(ConnectionGuard.RecentEvents)
                 : Array.Empty<string>())
@@ -433,7 +434,7 @@ namespace Derafsh.Client
             for (int way = 0; way < 3; way++)
             {
                 if (way == 2 && !isConnected) break;
-                try { await SaveListAsync(await DownloadListAsync(useSystemProxy: way == 0, socksPort: way == 2 ? XrayProc.SessionPort : null)); return true; }
+                try { await SaveListAsync(await DownloadListAsync(useSystemProxy: way == 0, socksPort: way == 2 ? XrayProc.OwnPort : null)); return true; }
                 catch { }
             }
             return false;
@@ -617,7 +618,7 @@ namespace Derafsh.Client
             {
                 try
                 {
-                    using var client = throughDerafsh ? XrayProc.SocksClient(XrayProc.SessionPort, TimeSpan.FromSeconds(20))
+                    using var client = throughDerafsh ? XrayProc.SocksClient(XrayProc.OwnPort, TimeSpan.FromSeconds(20))
                                                       : new HttpClient(new SocketsHttpHandler { UseProxy = true }) { Timeout = TimeSpan.FromSeconds(15) };
                     client.DefaultRequestHeaders.UserAgent.ParseAdd("Derafsh");
                     string text = await client.GetStringAsync(url);
@@ -1074,7 +1075,7 @@ namespace Derafsh.Client
                 // یه دانلود کوتاه واقعی هم: بعضی سرورها تست رو رد می‌کنن و به درخواست کوچک جواب می‌دن، ولی درست بعد از وصل شدن بعد از
                 // چند کیلوبایت می‌ایستن (مثلاً «London 1» روی همراه اول، ۶ دسامبر ۲۰۲۶: وصل شد و دانلود صفر). سرور خودکار: سرور بعدی؛
                 // سرور انتخابی خود کاربر وصل می‌مونه (خودش خواسته)
-                if (_autoServer && await ConnectionGuard.MeasureSpeedAsync(XrayProc.SessionPort, maxSeconds: 5, maxBytes: 250_000) < MinUsefulSpeed)
+                if (_autoServer && await ConnectionGuard.MeasureSpeedAsync(XrayProc.OwnPort, maxSeconds: 5, maxBytes: 250_000) < MinUsefulSpeed)
                     throw new Exception("سرور وصل شد ولی دانلود از داخلش رد نشد.");
 #if WINDOWS
                 EnableProxy();   // پروکسی سیستم فقط وقتی سرور واقعاً جواب داد؛ وگرنه اینترنت کاربر قطع می‌شد

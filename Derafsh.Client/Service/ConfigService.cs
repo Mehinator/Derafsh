@@ -166,7 +166,9 @@ namespace Derafsh.Client.Services
         // (شاپرک) فقط IP ایران رو قبول می‌کنن و این سایت‌ها فیلتر هم نیستن. شبکه‌ی محلی (مودم، چاپگر) همیشه مستقیمه.
         // fragment: تکه‌تکه کردن TLS تا سرور (FragmentOutbound پایین)
         // cleanIp: برای همین یه کانفیگ به‌جای CleanIp؛ "" یعنی بدون آی‌پی تمیز (اسکنر آی‌پی تمیز، که با هر IP جدا تست می‌کنه)
-        public string GenerateXrayConfig(string link, int localPort = 10809, bool iranDirect = false, bool fragment = false, string? cleanIp = null)
+        // sites: لیست سایت‌های خود کاربر (تنظیمات، SiteRouting)؛ فقط اتصال اصلی، نه تست‌ها
+        public string GenerateXrayConfig(string link, int localPort = 10809, bool iranDirect = false, bool fragment = false, string? cleanIp = null,
+                                         SiteRules? sites = null)
         {
             if (string.IsNullOrEmpty(link)) throw new FormatException("Link empty");
             link = link.Trim();
@@ -208,10 +210,22 @@ namespace Derafsh.Client.Services
                 ["routing"] = new JsonObject
                 {
                     ["domainStrategy"] = "AsIs",
-                    ["rules"] = Rules(iranDirect),
+                    ["rules"] = Rules(iranDirect, sites),
                 },
             };
             if (useFragment) config["outbounds"]!.AsArray().Add(FragmentOutbound());
+            if (sites is { Sites.Count: > 0 })
+            {
+                config["inbounds"]!.AsArray().Add(new JsonObject
+                {
+                    ["tag"] = "app",
+                    ["port"] = AppPort,
+                    ["listen"] = "127.0.0.1",
+                    ["protocol"] = "socks",
+                    ["settings"] = new JsonObject { ["auth"] = "noauth", ["udp"] = false },
+                });
+                config["routing"]!["rules"]!.AsArray().Insert(0, new JsonObject { ["type"] = "field", ["inboundTag"] = Strings(new[] { "app" }), ["outboundTag"] = "proxy" });
+            }
             return config.ToJsonString();
         }
 
@@ -264,16 +278,43 @@ namespace Derafsh.Client.Services
 #endif
         }
 
-        private static JsonArray Rules(bool iranDirect)
+        // سایت‌های خود کاربر: OnlyListed = «فقط این‌ها با VPN، بقیه مستقیم»؛ وگرنه «همه با VPN جز این‌ها». هر سایت اسم دامنه
+        // (زیردامنه‌هاش هم حساب می‌شن) یا IP / رنج IP است. اسم سایت از خود اتصال خونده می‌شه (sniffing)، پس IP پیدا کردن لازم نیست.
+        public sealed record SiteRules(bool OnlyListed, IReadOnlyList<string> Sites);
+
+        // با لیست سایت: درخواست‌های خود برنامه (نگهبان اتصال و …) از این پورت، همیشه از VPN (XrayProc.OwnPort)
+        public const int AppPort = 10819;
+
+        public static bool IsIpOrRange(string site)
+        {
+            int slash = site.IndexOf('/');
+            return System.Net.IPAddress.TryParse(slash < 0 ? site : site[..slash], out _);
+        }
+
+        private static JsonArray Strings(IEnumerable<string> items) => new(items.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
+
+        private static JsonArray Rules(bool iranDirect, SiteRules? sites = null)
         {
             var rules = new JsonArray();
             rules.Add(new JsonObject { ["type"] = "field", ["network"] = "udp", ["port"] = "53", ["outboundTag"] = "dns-out" });
-            if (iranDirect)
-                rules.Add(new JsonObject { ["type"] = "field", ["domain"] = new JsonArray(IranDomains.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()), ["outboundTag"] = "direct" });
-            var directIps = iranDirect ? PrivateRanges.Concat(IranIpRanges) : PrivateRanges;
-            rules.Add(new JsonObject { ["type"] = "field", ["ip"] = new JsonArray(directIps.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()), ["outboundTag"] = "direct" });
+            bool only = sites is { OnlyListed: true, Sites.Count: > 0 };
+            if (sites is { Sites.Count: > 0 })
+            {
+                string tag = sites.OnlyListed ? "proxy" : "direct";
+                var domains = sites.Sites.Where(s => !IsIpOrRange(s)).Select(s => "domain:" + s).ToList();
+                var ips = sites.Sites.Where(IsIpOrRange).ToList();
+                if (domains.Count > 0) rules.Add(new JsonObject { ["type"] = "field", ["domain"] = Strings(domains), ["outboundTag"] = tag });
+                if (ips.Count > 0) rules.Add(new JsonObject { ["type"] = "field", ["ip"] = Strings(ips), ["outboundTag"] = tag });
+                // «فقط این‌ها»: DNS خود xray (DoH روی ۱.۱.۱.۱ و ۸.۸.۸.۸) از داخل اتصال بمونه؛ مستقیم از ایران معمولاً بسته‌ست
+                if (only) rules.Add(new JsonObject { ["type"] = "field", ["ip"] = Strings(new[] { "1.1.1.1", "8.8.8.8" }), ["outboundTag"] = "proxy" });
+            }
+            // «فقط این‌ها»: بقیه همه مستقیم‌ان، قانون ایرانی‌ها لازم نیست
+            if (iranDirect && !only)
+                rules.Add(new JsonObject { ["type"] = "field", ["domain"] = Strings(IranDomains), ["outboundTag"] = "direct" });
+            var directIps = iranDirect && !only ? PrivateRanges.Concat(IranIpRanges) : PrivateRanges;
+            rules.Add(new JsonObject { ["type"] = "field", ["ip"] = Strings(directIps), ["outboundTag"] = "direct" });
             rules.Add(new JsonObject { ["type"] = "field", ["network"] = "udp", ["port"] = "443", ["outboundTag"] = "block" });
-            rules.Add(new JsonObject { ["type"] = "field", ["outboundTag"] = "proxy", ["port"] = "0-65535" });
+            rules.Add(new JsonObject { ["type"] = "field", ["outboundTag"] = only ? "direct" : "proxy", ["port"] = "0-65535" });
             return rules;
         }
 

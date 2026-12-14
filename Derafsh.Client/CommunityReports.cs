@@ -95,7 +95,7 @@ namespace Derafsh.Client
             try
             {
                 string app = typeof(CommunityReports).Assembly.GetName().Version?.ToString(3) ?? "";
-                using var client = XrayProc.SocksClient(XrayProc.SessionPort, TimeSpan.FromSeconds(20));
+                using var client = XrayProc.SocksClient(XrayProc.OwnPort, TimeSpan.FromSeconds(20));
                 foreach (var (net, rows) in batches)
                 {
                     if (!long.TryParse(net.AsSpan(2), out long asn)) { Forget(net, rows); continue; }

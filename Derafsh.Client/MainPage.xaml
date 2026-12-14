@@ -153,9 +153,9 @@
                 <Label x:Name="UpdateText" VerticalOptions="Center" LineBreakMode="WordWrap" MaxLines="2" />
                 <!-- What changed: the bullets of the release's Telegram section -->
                 <Label x:Name="UpdateNotes" Grid.Row="1" Grid.ColumnSpan="3" Style="{StaticResource OptionLabel}" IsVisible="False" />
-                <Button Grid.Column="1" Text="دانلود" Style="{StaticResource SecondaryButton}" Clicked="OnUpdateDownloadClicked" VerticalOptions="Center"
+                <Button x:Name="UpdateButton" Grid.Column="1" Text="دانلود" Style="{StaticResource SecondaryButton}" Clicked="OnUpdateDownloadClicked" VerticalOptions="Center"
                         ToolTipProperties.Text="فایل نسخه‌ی تازه‌ی مخصوص همین دستگاه را از گیت‌هاب دانلود می‌کند" />
-                <Button Grid.Column="2" Text="بعداً" Style="{StaticResource SecondaryButton}" BorderColor="Transparent" Clicked="OnUpdateLaterClicked" VerticalOptions="Center"
+                <Button x:Name="UpdateLaterButton" Grid.Column="2" Text="بعداً" Style="{StaticResource SecondaryButton}" BorderColor="Transparent" Clicked="OnUpdateLaterClicked" VerticalOptions="Center"
                         ToolTipProperties.Text="این نسخه را دیگر یادآوری نکن" />
             </Grid>
         </Border>
@@ -329,6 +329,43 @@
                             <Label x:Name="CleanIpHint" Style="{StaticResource MetaLabel}" LineBreakMode="WordWrap"
                                    Text="اگر روی اینترنت شما کانفیگ‌های پشت کلودفلر وصل نمی‌شوند، یک آی‌پی کلودفلر را که روی همین اینترنت باز است بنویسید. فقط همین کانفیگ‌ها از آن وصل می‌شوند؛ آی‌پی‌ای که سایت‌ها می‌بینند عوض نمی‌شود. خالی بگذارید تا هر کانفیگ از آدرس خودش وصل شود." />
                         </VerticalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Sites and VPN: the user's own list (SiteRouting), two ways like "Apps and VPN" -->
+                <Label Text="سایت‌ها و VPN" Style="{StaticResource SectionLabel}" Margin="0,8,0,0" />
+                <Border Style="{StaticResource Card}" Padding="12,8">
+                    <VerticalStackLayout Spacing="6">
+                        <VerticalStackLayout Spacing="0">
+                            <RadioButton x:Name="SitesExceptMode" GroupName="SitesMode" Content="همه‌ی سایت‌ها با VPN، جز این‌ها" CheckedChanged="OnSitesModeChanged"
+                                         TextColor="{StaticResource TextPrimary}" FontFamily="{StaticResource FontBody}" FontSize="14" />
+                            <RadioButton x:Name="SitesOnlyMode" GroupName="SitesMode" Content="فقط این سایت‌ها با VPN" CheckedChanged="OnSitesModeChanged"
+                                         TextColor="{StaticResource TextPrimary}" FontFamily="{StaticResource FontBody}" FontSize="14" />
+                        </VerticalStackLayout>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="8,0">
+                            <Entry x:Name="SiteEntry" Placeholder="example.com" FlowDirection="LeftToRight" Keyboard="Url"
+                                   ClearButtonVisibility="WhileEditing" Completed="OnSiteAddClicked"
+                                   TextColor="{StaticResource TextPrimary}" PlaceholderColor="{StaticResource TextMuted}" BackgroundColor="{StaticResource Surface}"
+                                   FontFamily="{StaticResource FontMono}" FontSize="14"
+                                   SemanticProperties.Description="آدرس سایت" />
+                            <Button Grid.Column="1" Text="افزودن سایت" Style="{StaticResource SecondaryButton}" Clicked="OnSiteAddClicked" VerticalOptions="Center"
+                                    ToolTipProperties.Text="آدرس سایت به لیست اضافه می‌شود؛ زیردامنه‌هایش هم حساب می‌شوند" />
+                        </Grid>
+                        <Label x:Name="SitesNote" Style="{StaticResource OptionLabel}" IsVisible="False" Margin="8,0" />
+                        <VerticalStackLayout x:Name="SitesList" Spacing="0" Margin="8,0">
+                            <BindableLayout.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                        <Label Text="{Binding .}" FontFamily="{StaticResource FontMono}" FontSize="14" TextColor="{StaticResource TextPrimary}"
+                                               FlowDirection="LeftToRight" HorizontalTextAlignment="End" VerticalOptions="Center" LineBreakMode="TailTruncation" MaxLines="1" />
+                                        <Button Grid.Column="1" Text="حذف" Style="{StaticResource SecondaryButton}" BorderColor="Transparent" VerticalOptions="Center"
+                                                Clicked="OnSiteRemoveClicked" CommandParameter="{Binding .}"
+                                                ToolTipProperties.Text="این سایت از لیست برداشته می‌شود" SemanticProperties.Description="حذف از لیست" />
+                                    </Grid>
+                                </DataTemplate>
+                            </BindableLayout.ItemTemplate>
+                        </VerticalStackLayout>
+                        <Label x:Name="SitesHint" Style="{StaticResource MetaLabel}" LineBreakMode="WordWrap" Margin="8,0,8,8" />
                     </VerticalStackLayout>
                 </Border>
 

@@ -26,6 +26,7 @@ namespace Derafsh.Client
             AppsList.ItemsSource = _appRows;
             (AppBypass.OnlySelected ? OnlyAppsMode : AllAppsMode).IsChecked = true;
             UpdateAppsHint();
+            InitSitesOption();
             _optionsReady = true;
         }
 

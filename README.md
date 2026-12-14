@@ -48,6 +48,7 @@
 
 - **برنامه‌ها و سایت‌های ایرانی بدون VPN** (پیش‌فرض روشن): سایت‌های ایرانی (دامنه‌ی ‎.ir‎، چند سایت پرکاربرد مثل دیجی‌کالا و آپارات، و IPهای ایران) با اینترنت خود دستگاه باز می‌شوند؛ بانک‌ها و درگاه پرداخت فقط IP ایران را قبول می‌کنند. در اندروید، برنامه‌های ایرانی و بانکی هم خودکار بدون VPN می‌مانند.
 - **انتخاب برنامه‌ها** (اندروید): خودتان انتخاب کنید کدام برنامه‌ها از VPN استفاده کنند. دو حالت دارد: «همه‌ی برنامه‌ها با VPN، جز آن‌هایی که خاموش کنید» یا «فقط برنامه‌هایی که روشن کنید با VPN».
+- **سایت‌ها و VPN** (ویندوز و اندروید): آدرس سایت را بنویسید (مثلاً chatgpt.com)، نه آی‌پی؛ زیردامنه‌هایش هم حساب می‌شوند. دو حالت: «همه‌ی سایت‌ها با VPN، جز این‌ها» (مثلاً سایتی که با آی‌پی خارج باز نمی‌شود) یا «فقط این سایت‌ها با VPN» (بقیه با اینترنت خود دستگاه، سریع‌تر). روی ویندوز برای برنامه‌هایی که از پروکسی ویندوز استفاده می‌کنند، مثل مرورگرها.
 - **فقط سرورهایی که Gemini (هوش مصنوعی گوگل) را باز می‌کنند**: هم سروری که وصل می‌شوید و هم سرورهای زاپاس Gemini را باز می‌کنند.
 - **لینک اشتراک (QR)** برای آیفون و برنامه‌های دیگر، و **کانال تلگرام درفش** ([@DERAFSHVPN](https://t.me/DERAFSHVPN)).
 - **گزارش مشکل:** اطلاعاتی که برای بررسی لازم است (نسخه، اینترنت، تعداد سرورهای تست‌شده و سالم، سن لیست؛ بدون IP و بدون لینک کانفیگ‌ها) کپی می‌شود و ربات درفش ([@DERAFSH_VPN_bot](https://t.me/DERAFSH_VPN_bot)) باز می‌شود؛ متن را بچسبانید و مشکل را بنویسید.
@@ -91,7 +92,7 @@
 
 **تست دقیق:** هر سرور بعد از باز شدن تونل، سه بار دیگر با HTTPS امتحان می‌شود و فقط وقتی «سالم» حساب می‌شود که دست‌کم دو بار جواب بدهد (پینگ = میانه). تست Gemini کشوری را می‌خواند که گوگل شما را در آن می‌بیند؛ بعضی سرورهای رایگان IP خارجی دارند ولی ترافیک گوگل را از ایران رد می‌کنند و Gemini با آن‌ها باز نمی‌شود — این‌ها «Gemini ✗ · IRN» نشان داده می‌شوند.
 
-**نسخه‌ی تازه:** وقتی نسخه‌ی جدیدی روی گیت‌هاب بیاید، بالای برنامه خبر داده می‌شود، با خلاصه‌ی چیزهایی که در آن عوض شده، و دکمه‌ی **دانلود** فایل مخصوص همان دستگاه را می‌گیرد.
+**نسخه‌ی تازه:** وقتی نسخه‌ی جدیدی روی گیت‌هاب بیاید، بالای برنامه خبر داده می‌شود، با خلاصه‌ی چیزهایی که در آن عوض شده. روی ویندوز دکمه‌ی **به‌روزرسانی** نسخه‌ی تازه را دانلود و نصب می‌کند و درفش یک لحظه بسته و دوباره باز می‌شود (اگر وصل بودید، دوباره وصل می‌شود). روی اندروید دکمه‌ی **دانلود** فایل مخصوص همان گوشی را می‌گیرد.
 
 در ویندوز، درفش موقع اتصال پروکسی سیستم را روی خودش می‌گذارد (پروکسی HTTP روی `127.0.0.1:10809`، که کروم، اج و بیشتر برنامه‌ها می‌شناسند؛ اسم سایت مستقیم به درفش می‌رسد و DNS اینترنت ایران دخالتی ندارد) و موقع قطع، تنظیم قبلی شما را برمی‌گرداند.
 
@@ -203,6 +204,8 @@ The config collector: `pip install requests` then `python collector.py`.
 |---|---|
 | `Derafsh.Client/` | .NET MAUI app (`MainPage.xaml` UI, `Service/ConfigService.cs` link parsing and Xray config, `XrayProc.cs` engine process, `Resources/Styles/Theme.xaml` design tokens) |
 | `Derafsh.Client/Platforms/Android/DerafshVpn.cs` | Android VPN: TUN → hev-socks5-tunnel → Xray SOCKS |
+| `Derafsh.Client/SiteRouting.cs` | the user's site list (all but these / only these through the VPN), turned into Xray routing rules |
+| `Derafsh.Client/Platforms/Windows/SelfUpdate.cs` | in-place Windows update: resumable download, sha256 check, file swap, restart |
 | `collector.py`, `.github/workflows/update_configs.yml` | the 2-hourly config collector |
 | `iran_reports.py`, `Derafsh.Client/CommunityReports.cs` | anonymous test results from the app (ASN + short config hash, sent through the tunnel) and the per-network hints built from them |
 | `bot/worker.js`, `.github/workflows/bot.yml` | Telegram bot and report endpoint on Cloudflare Workers (Durable Object + D1) |

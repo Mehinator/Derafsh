@@ -304,7 +304,7 @@ namespace Derafsh.Client.WinUI
             {
                 if (!p.HasExited)
                 {
-                    bool graceful = SendCtrlC(p) && p.WaitForExit(5000);
+                    bool graceful = CloseWithCtrlBreak(p);
                     if (!graceful) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
                     Log(graceful ? "tunnel xray closed with Ctrl+Break" : "tunnel xray did not close with Ctrl+Break; killed");
                 }
@@ -333,26 +333,30 @@ namespace Derafsh.Client.WinUI
         }
 
         // Ctrl+Break، نه Ctrl+C: xray‌ای که درفش (برنامه‌ی بدون کنسول) روشن کرده Ctrl+C رو نمی‌گیره، ولی Ctrl+Break رو مثل
-        // Ctrl+C می‌فهمه و تمیز بسته می‌شه (تست ۱۴ دسامبر: حدود ۲۰ میلی‌ثانیه، کد خروج ۰). همون رویداد به خود درفش هم می‌رسه؛
-        // این گیرنده نمی‌ذاره درفش باهاش بسته بشه، و همیشه می‌مونه چون رویداد کمی بعد، روی یه رشته‌ی جدا می‌رسه.
+        // Ctrl+C می‌فهمه و تمیز بسته می‌شه (تست ۱۴ دسامبر: حدود ۲۰ میلی‌ثانیه، کد خروج ۰). همون رویداد به خود درفش هم می‌رسه،
+        // پس یه گیرنده که نذاره درفش باهاش بسته بشه، بعد از وصل شدن به کنسول xray (قبلش ثبت بشه اثری نداره: تست اول،
+        // درفش با «قطع اتصال» خودش بسته شد). گیرنده تا بسته شدن xray و کمی بعدش می‌مونه چون رویداد روی یه رشته‌ی جدا می‌رسه.
         private delegate bool ConsoleHandler(uint ctrlType);
         private static readonly ConsoleHandler s_swallow = _ => true;
         private static readonly object s_console = new();
-        private static bool s_handlerSet;
-        private static bool SendCtrlC(Process p)
+        private static bool CloseWithCtrlBreak(Process p)
         {
             lock (s_console)
             {
+                bool handler = false;
                 try
                 {
-                    if (!s_handlerSet) s_handlerSet = SetConsoleCtrlHandler(s_swallow, true);
-                    if (!s_handlerSet) { Log("SetConsoleCtrlHandler failed: " + Marshal.GetLastWin32Error()); return false; }
                     if (!AttachConsole((uint)p.Id)) { Log("AttachConsole failed: " + Marshal.GetLastWin32Error()); return false; }
+                    handler = SetConsoleCtrlHandler(s_swallow, true);
+                    if (!handler) { Log("SetConsoleCtrlHandler failed: " + Marshal.GetLastWin32Error()); FreeConsole(); return false; }
                     bool sent = GenerateConsoleCtrlEvent(1, 0);   // CTRL_BREAK_EVENT
                     FreeConsole();
-                    return sent;
+                    bool exited = sent && p.WaitForExit(5000);
+                    Thread.Sleep(300);
+                    return exited;
                 }
                 catch (Exception e) { Log("Ctrl+Break: " + e.Message); return false; }
+                finally { if (handler) SetConsoleCtrlHandler(s_swallow, false); }
             }
         }
 
@@ -394,7 +398,7 @@ namespace Derafsh.Client.WinUI
                     ["rules"] = new JsonArray(
                         new JsonObject { ["inboundTag"] = new JsonArray("tun"), ["process"] = direct, ["outboundTag"] = "direct" },
                         new JsonObject { ["inboundTag"] = new JsonArray("tun"), ["network"] = "udp", ["port"] = "53", ["outboundTag"] = "dns-out" },
-                        new JsonObject { ["ip"] = new JsonArray("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32"), ["outboundTag"] = "direct" },
+                        new JsonObject { ["ip"] = new JsonArray("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32", "fc00::/7", "fe80::/10", "ff00::/8"), ["outboundTag"] = "direct" },
                         new JsonObject { ["network"] = "udp", ["port"] = "443", ["outboundTag"] = "block" },
                         new JsonObject { ["inboundTag"] = new JsonArray("tun"), ["outboundTag"] = "derafsh" }),
                 },

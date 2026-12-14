@@ -214,6 +214,9 @@ namespace Derafsh.Client
             if (config.StartsWith("vmess://") || config.StartsWith("hysteria2://") || config.StartsWith("hy2://")) return true;
             if (config.StartsWith("ss://") && !config.Split('#')[0].Contains('@')) return true;   // ss قدیمی: آدرس داخل base64
             if (!Uri.TryCreate(config, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host)) return true;
+            // حالت تونل ویندوز: DNS ویندوز از داخل VPN می‌ره؛ اگه اتصال افتاده باشه، اسم هیچ سروری پیدا نمی‌شد و سرور تازه‌ای
+            // پیدا نمی‌شد. سرورهای اسم‌دار مستقیم با xray تست می‌شن (که DNS خود دستگاه رو مستقیم می‌پرسه)
+            if (Services.ConfigService.OwnDnsServers != null && uri.HostNameType == UriHostNameType.Dns) return true;
             try
             {
                 using var tcp = new TcpClient();

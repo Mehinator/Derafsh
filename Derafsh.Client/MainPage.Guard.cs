@@ -162,11 +162,28 @@ namespace Derafsh.Client
 #endif
 
         // ---------- نسخه‌ی تازه ----------
-        private const string LatestReleaseApi = "https://api.github.com/repos/Mehinator/Derafsh/releases/latest";
-        private string? _updateUrl, _updateTag;
+        // DERAFSH_UPDATE_API: فقط برای تست به‌روزرسانی در جا با یه ریلیز ساختگی روی همین کامپیوتر
+        private static readonly string LatestReleaseApi = Environment.GetEnvironmentVariable("DERAFSH_UPDATE_API")
+                                                          ?? "https://api.github.com/repos/Mehinator/Derafsh/releases/latest";
+        private string? _updateUrl, _updateTag, _updateDigest;
 
         private void StartUpdateChecks()
         {
+#if WINDOWS
+            WinUI.SelfUpdate.CleanupSoon();   // فایل‌های «.old» به‌روزرسانی قبلی
+            if (WinUI.SelfUpdate.JustUpdated)
+            {
+                // همین الان به‌روز شد: یه خط آروم بالای صفحه (خط وضعیت پایین زود با تست سرورها عوض می‌شه)
+                UpdateText.Text = $"درفش به‌روز شد: نسخه‌ی {typeof(MainPage).Assembly.GetName().Version?.ToString(3)}";
+                UpdateNotes.IsVisible = false;
+                UpdateButton.IsVisible = false;
+                UpdateLaterButton.Text = "بستن";
+                UpdateBanner.IsVisible = true;
+                // قبل از به‌روزرسانی وصل بود: دوباره وصل شو
+                if (WinUI.SelfUpdate.ShouldReconnect)
+                    Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1.5), () => { if (!isConnected && !_connecting) OnConnectButtonClicked(this, EventArgs.Empty); });
+            }
+#endif
             var timer = Dispatcher.CreateTimer();
             timer.Interval = TimeSpan.FromHours(12);
             timer.Tick += async (_, _) => await CheckForUpdateAsync();
@@ -188,7 +205,7 @@ namespace Derafsh.Client
                     if (way == 2 && !isConnected) break;
                     try
                     {
-                        using var client = way == 2 ? XrayProc.SocksClient(XrayProc.SessionPort, TimeSpan.FromSeconds(15))
+                        using var client = way == 2 ? XrayProc.SocksClient(XrayProc.OwnPort, TimeSpan.FromSeconds(15))
                                                     : new HttpClient(new HttpClientHandler { UseProxy = way == 0 }) { Timeout = TimeSpan.FromSeconds(12) };
                         client.DefaultRequestHeaders.UserAgent.ParseAdd("Derafsh-App");   // گیت‌هاب بدون User-Agent جواب نمی‌ده
                         doc = JsonDocument.Parse(await client.GetStringAsync(LatestReleaseApi));
@@ -209,13 +226,27 @@ namespace Derafsh.Client
                         ? (RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "-Android-arm64.apk" : "-Android-armv7.apk")
                         : "-Windows-x64.zip";
                     string url = root.GetProperty("html_url").GetString() ?? "https://github.com/Mehinator/Derafsh/releases/latest";
+                    string? digest = null;
                     if (root.TryGetProperty("assets", out var assets))
                         foreach (var a in assets.EnumerateArray())
                             if ((a.GetProperty("name").GetString() ?? "").EndsWith(want, StringComparison.OrdinalIgnoreCase))
+                            {
                                 url = a.GetProperty("browser_download_url").GetString() ?? url;
+                                digest = a.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+                            }
 
+                    if (_updateCts != null) return;   // همین الان در حال به‌روزرسانیه
+                    UpdateButton.IsVisible = true;
+                    UpdateLaterButton.Text = "بعداً";
                     _updateUrl = url;
                     _updateTag = tag;
+                    _updateDigest = digest;
+#if WINDOWS
+                    _manualUpdate = !url.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || !WinUI.SelfUpdate.CanUpdateInPlace;
+                    UpdateButton.Text = _manualUpdate ? "دانلود" : "به‌روزرسانی";
+                    ToolTipProperties.SetText(UpdateButton, _manualUpdate ? "فایل نسخه‌ی تازه از گیت‌هاب دانلود می‌شود"
+                                                                         : "نسخه‌ی تازه دانلود و نصب می‌شود؛ درفش یک لحظه بسته و دوباره باز می‌شود");
+#endif
                     UpdateText.Text = $"نسخه‌ی تازه‌ی درفش آمده: {latest.ToString(3)}";
                     string notes = ReleaseHighlights(root.TryGetProperty("body", out var body) ? body.GetString() : null);
                     UpdateNotes.Text = notes;
@@ -239,12 +270,79 @@ namespace Derafsh.Client
             return string.Join("\n", bullets);
         }
 
+        private CancellationTokenSource? _updateCts;
+#if WINDOWS
+        private bool _manualUpdate = true;
+#endif
+
         private async void OnUpdateDownloadClicked(object sender, EventArgs e)
         {
             if (_updateUrl == null) return;
+#if WINDOWS
+            if (_updateCts != null) { _updateCts.Cancel(); return; }   // «لغو» وسط دانلود
+            if (!_manualUpdate) { await UpdateInPlaceAsync(); return; }
+#endif
             try { await Launcher.OpenAsync(_updateUrl); }
             catch { StatusLabel.Text = "صفحه‌ی دانلود باز نشد. از github.com/Mehinator/Derafsh/releases دانلود کنید."; }
         }
+
+#if WINDOWS
+        // ویندوز: دانلود، نصب و باز شدن دوباره (WinUI.SelfUpdate)؛ اگه وصل بودیم، درفش تازه خودش دوباره وصل می‌شه
+        private async Task UpdateInPlaceAsync()
+        {
+            string version = (_updateTag ?? "").TrimStart('v', 'V');
+            var cts = _updateCts = new CancellationTokenSource();
+            UpdateButton.Text = "لغو";
+            UpdateLaterButton.IsVisible = false;
+            UpdateText.Text = $"در حال دانلود درفش {version}…";
+            try
+            {
+                var progress = new Progress<(long got, long total)>(p =>
+                {
+                    if (_updateCts != cts) return;
+                    long mb = p.got >> 20, all = p.total >> 20;
+                    UpdateText.Text = p.total > 0
+                        ? $"در حال دانلود درفش {version}… {Fa((int)(p.got * 100 / p.total))}٪ ({Fa((int)mb)} از {Fa((int)all)} مگابایت)"
+                        : $"در حال دانلود درفش {version}… {Fa((int)mb)} مگابایت";
+                });
+                var ways = new List<Func<HttpClient>>();
+                if (isConnected) ways.Add(() => XrayProc.SocksClient(XrayProc.OwnPort));   // از داخل اتصال: گیت‌هاب ممکنه مستقیم کند یا بسته باشه
+                ways.Add(() => new HttpClient(new HttpClientHandler { UseProxy = true }));
+                ways.Add(() => new HttpClient(new HttpClientHandler { UseProxy = false }));
+                string newDir = await Task.Run(() => WinUI.SelfUpdate.DownloadAsync(_updateUrl!, _updateDigest, ways, progress, cts.Token));
+                UpdateText.Text = $"نصب درفش {version}؛ برنامه یک لحظه بسته و دوباره باز می‌شود…";
+                UpdateButton.IsEnabled = false;
+                await Task.Delay(400);   // تا متن دیده بشه
+                bool reconnect = isConnected;
+                _discoverGen++;   // تست تازه‌ای xray روشن نکنه
+                if (isConnected) Disconnect();
+                CleanupOnExit();   // پروکسی ویندوز برمی‌گرده و همه‌ی xrayها (تست‌ها هم) بسته می‌شن، وگرنه فایل‌هاشون عوض نمی‌شن
+                WinUI.SelfUpdate.Install(newDir, reconnect);
+                WinUI.Tray.Remove();
+                Application.Current?.Quit();
+            }
+            catch (OperationCanceledException)
+            {
+                UpdateText.Text = $"نسخه‌ی تازه‌ی درفش آمده: {version}";
+            }
+            catch (Exception ex)
+            {
+                // اگه موقع نصب نشد، اتصال قبلی بسته شده بود (Disconnect)؛ کاربر دوباره «اتصال» می‌زنه
+                UpdateText.Text = ex is WinUI.SelfUpdate.UpdateException ? ex.Message : $"به‌روزرسانی نشد: {ex.Message}";
+                if (ex is WinUI.SelfUpdate.UpdateException && ex.Message.Contains("«دانلود»")) _manualUpdate = true;
+            }
+            finally
+            {
+                if (_updateCts == cts)
+                {
+                    _updateCts = null;
+                    UpdateButton.IsEnabled = true;
+                    UpdateButton.Text = _manualUpdate ? "دانلود" : "به‌روزرسانی";
+                    UpdateLaterButton.IsVisible = true;
+                }
+            }
+        }
+#endif
 
         private void OnUpdateLaterClicked(object sender, EventArgs e)
         {

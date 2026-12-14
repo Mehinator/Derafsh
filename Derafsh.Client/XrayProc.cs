@@ -10,6 +10,12 @@ namespace Derafsh.Client
     {
         public const int SessionPort = 10809;   // پورت SOCKS اتصال اصلی (اندروید و ویندوز یکی)
 
+        // درخواست‌های خود برنامه از داخل اتصال (نگهبان، تست سرعت، مکان سرور، نسخه‌ی تازه، لیست): وقتی کاربر لیست سایت داره،
+        // از یه پورت جدا که همیشه از VPN می‌ره (ConfigService.AppPort)؛ وگرنه در حالت «فقط این سایت‌ها با VPN» مستقیم می‌رفتن و
+        // سرور مرده سالم دیده می‌شد. بدون لیست سایت همون پورت اصلی (اون پورت جدا اصلاً باز نمی‌شه).
+        public static bool OwnPortOpen;
+        public static int OwnPort => OwnPortOpen ? Services.ConfigService.AppPort : SessionPort;
+
 #if ANDROID
         private readonly Java.Lang.Process _p;
         private XrayProc(Java.Lang.Process p) { _p = p; }
@@ -210,7 +216,7 @@ namespace Derafsh.Client
                     l.Start();
                     int port = ((IPEndPoint)l.LocalEndpoint).Port;
                     l.Stop();
-                    if (port != SessionPort && s_ports.Add(port)) return port;
+                    if (port != SessionPort && port != Services.ConfigService.AppPort && s_ports.Add(port)) return port;
                 }
                 throw new Exception("No free local port for the test.");
             }

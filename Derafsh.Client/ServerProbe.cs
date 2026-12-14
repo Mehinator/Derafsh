@@ -52,12 +52,16 @@ namespace Derafsh.Client
         // cleanIp: فقط برای این کانفیگ (اسکنر آی‌پی تمیز)؛ null یعنی تنظیم کاربر
         public static async Task<string> BuildAsync(string link, int port, string? cleanIp = null)
         {
-            bool iranDirect = port == XrayProc.SessionPort && AppBypass.IranDirect;
+            bool session = port == XrayProc.SessionPort;
+            bool iranDirect = session && AppBypass.IranDirect;
             if (iranDirect) await LoadIranRangesAsync();
             string clean = CleanIp;
             ConfigService.CleanIp = clean.Length > 0 ? clean : null;
             if (clean.Length > 0 || cleanIp != null) LoadCdnDomains();
-            string json = s_service.GenerateXrayConfig(link, port, iranDirect, FragmentTls, cleanIp);
+            // لیست سایت‌های خود کاربر فقط برای اتصال اصلی؛ با لیست، درخواست‌های خود برنامه از پورت جدا (XrayProc.OwnPort)
+            var sites = session ? SiteRouting.Rules : null;
+            if (session) XrayProc.OwnPortOpen = sites != null;
+            string json = s_service.GenerateXrayConfig(link, port, iranDirect, FragmentTls, cleanIp, sites);
 #if ANDROID
             json = await ConfigService.ResolveServerAddressAsync(json);
 #endif

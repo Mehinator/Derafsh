@@ -201,7 +201,7 @@ namespace Derafsh.Client
                                         : (now - lastSpeed).TotalSeconds >= 120;
                 if (!checkSpeed) continue;
                 lastSpeed = now;
-                int kbps = await MeasureSpeedAsync(XrayProc.SessionPort, maxSeconds: 5, maxBytes: 200_000);
+                int kbps = await MeasureSpeedAsync(XrayProc.OwnPort, maxSeconds: 5, maxBytes: 200_000);
                 if (kbps >= MainPage.OkSpeed) { slow = 0; continue; }
                 if (++slow < 2) continue;
                 slow = 0;
@@ -314,8 +314,8 @@ namespace Derafsh.Client
         // از داخل اتصال تازه دست‌کم ۱۵۰ کیلوبایت تا ۶ ثانیه برسه (کلادفلر؛ اگه بسته بود، لیست اشتراک خود درفش روی jsDelivr)
         private static async Task<bool> DownloadsAsync()
         {
-            long got = await DownloadBytesAsync(XrayProc.SessionPort, "https://speed.cloudflare.com/__down?bytes=200000", 6);
-            if (got < 150_000) got = Math.Max(got, await DownloadBytesAsync(XrayProc.SessionPort, "https://cdn.jsdelivr.net/gh/Mehinator/Derafsh@main/derafsh_sub.txt", 6));
+            long got = await DownloadBytesAsync(XrayProc.OwnPort, "https://speed.cloudflare.com/__down?bytes=200000", 6);
+            if (got < 150_000) got = Math.Max(got, await DownloadBytesAsync(XrayProc.OwnPort, "https://cdn.jsdelivr.net/gh/Mehinator/Derafsh@main/derafsh_sub.txt", 6));
             return got >= 150_000;
         }
 
@@ -493,13 +493,13 @@ namespace Derafsh.Client
         {
             try
             {
-                using var client = XrayProc.SocksClient(XrayProc.SessionPort, TimeSpan.FromSeconds(8));
+                using var client = XrayProc.SocksClient(XrayProc.OwnPort, TimeSpan.FromSeconds(8));
                 using var res = await client.GetAsync(ServerProbe.VideoUrl);
                 if (res.StatusCode != System.Net.HttpStatusCode.NoContent) return false;
             }
             catch { return false; }
-            long got = await DownloadBytesAsync(XrayProc.SessionPort, "https://speed.cloudflare.com/__down?bytes=600000", 8);
-            if (got == 0) got = await DownloadBytesAsync(XrayProc.SessionPort, "https://cdn.jsdelivr.net/gh/Mehinator/Derafsh@main/derafsh_sub.txt", 8);
+            long got = await DownloadBytesAsync(XrayProc.OwnPort, "https://speed.cloudflare.com/__down?bytes=600000", 8);
+            if (got == 0) got = await DownloadBytesAsync(XrayProc.OwnPort, "https://cdn.jsdelivr.net/gh/Mehinator/Derafsh@main/derafsh_sub.txt", 8);
             return got >= 400_000;
         }
 
@@ -527,7 +527,7 @@ namespace Derafsh.Client
         {
             try
             {
-                using var client = XrayProc.SocksClient(XrayProc.SessionPort, TimeSpan.FromSeconds(timeoutSeconds));
+                using var client = XrayProc.SocksClient(XrayProc.OwnPort, TimeSpan.FromSeconds(timeoutSeconds));
                 using var res = await client.GetAsync(alternate ? "http://cp.cloudflare.com/generate_204" : "http://www.gstatic.com/generate_204");
                 return res.StatusCode == System.Net.HttpStatusCode.NoContent;
             }
@@ -537,7 +537,7 @@ namespace Derafsh.Client
         // IP و «شهر، کشور» سرور از راه خود اتصال: اول کلادفلر (شهرش در تست دقیق‌تر بود)، بعد ipwho.is، بعد api.country.is
         public static async Task<(string? ip, string? location)> ExitLocationAsync()
         {
-            using var client = XrayProc.SocksClient(XrayProc.SessionPort, TimeSpan.FromSeconds(8));
+            using var client = XrayProc.SocksClient(XrayProc.OwnPort, TimeSpan.FromSeconds(8));
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, "https://speed.cloudflare.com/meta");

@@ -20,8 +20,9 @@ namespace Derafsh.Client.WinUI
             s_show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
             s_mutex = new Mutex(false, MutexName);
             bool first;
-            // درست بعد از به‌روزرسانی در جا (SelfUpdate): درفش قبلی چند لحظه‌ی دیگه بسته می‌شه؛ تا ۲۰ ثانیه صبر، نه اینکه این یکی بسته بشه
-            try { first = s_mutex.WaitOne(SelfUpdate.JustUpdated ? 20_000 : 0); }
+            // درست بعد از به‌روزرسانی در جا (SelfUpdate) یا باز شدن با دسترسی مدیر برای حالت تونل (Tunnel): درفش قبلی چند لحظه‌ی
+            // دیگه بسته می‌شه؛ تا ۲۰ ثانیه صبر، نه اینکه این یکی بسته بشه
+            try { first = s_mutex.WaitOne(SelfUpdate.JustUpdated || Tunnel.JustElevated ? 20_000 : 0); }
             catch (AbandonedMutexException) { first = true; }   // اولی وسط کار بسته شده بود
             if (first) return true;
 

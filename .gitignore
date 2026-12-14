@@ -34,6 +34,7 @@ Derafsh.Client/Core/xray.exe
 Derafsh.Client/Core/geoip.dat
 Derafsh.Client/Core/geosite.dat
 Derafsh.Client/Core/xray.version
+Derafsh.Client/Core/wintun.dll
 # local patch files
 *.patch
 

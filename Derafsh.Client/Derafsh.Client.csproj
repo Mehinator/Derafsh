@@ -145,7 +145,7 @@
 			<Output TaskParameter="Lines" PropertyName="_XrayInstalled" />
 		</ReadLinesFromFile>
 		<PropertyGroup>
-			<_XrayNeeded Condition="!Exists('$(XrayCoreDir)\xray.exe') Or '$(_XrayInstalled)' != '$(XrayWindowsVersion)'">true</_XrayNeeded>
+			<_XrayNeeded Condition="!Exists('$(XrayCoreDir)\xray.exe') Or !Exists('$(XrayCoreDir)\wintun.dll') Or '$(_XrayInstalled)' != '$(XrayWindowsVersion)'">true</_XrayNeeded>
 		</PropertyGroup>
 		<DownloadFile Condition="'$(_XrayNeeded)'=='true'" SourceUrl="https://github.com/patterniha/Xray-core/releases/download/$(XrayWindowsVersion)/Xray-windows-64.zip" DestinationFolder="$(IntermediateOutputPath)xray-windows" />
 		<GetFileHash Condition="'$(_XrayNeeded)'=='true'" Files="$(IntermediateOutputPath)xray-windows\Xray-windows-64.zip" Algorithm="SHA256">
@@ -153,13 +153,14 @@
 		</GetFileHash>
 		<Error Condition="'$(_XrayNeeded)'=='true' And '$(_XrayWinSha.ToLower())' != '$(XrayWindowsSha256)'" Text="Xray Windows download failed its SHA-256 check." />
 		<Unzip Condition="'$(_XrayNeeded)'=='true'" SourceFiles="$(IntermediateOutputPath)xray-windows\Xray-windows-64.zip" DestinationFolder="$(IntermediateOutputPath)xray-windows\x" />
-		<Copy Condition="'$(_XrayNeeded)'=='true'" SourceFiles="$(IntermediateOutputPath)xray-windows\x\xray.exe;$(IntermediateOutputPath)xray-windows\x\geoip.dat;$(IntermediateOutputPath)xray-windows\x\geosite.dat" DestinationFolder="$(XrayCoreDir)" />
+		<Copy Condition="'$(_XrayNeeded)'=='true'" SourceFiles="$(IntermediateOutputPath)xray-windows\x\xray.exe;$(IntermediateOutputPath)xray-windows\x\geoip.dat;$(IntermediateOutputPath)xray-windows\x\geosite.dat;$(IntermediateOutputPath)xray-windows\x\wintun.dll" DestinationFolder="$(XrayCoreDir)" />
 		<Copy Condition="'$(_XrayNeeded)'=='true'" SourceFiles="$(IntermediateOutputPath)xray-windows\x\LICENSE" DestinationFiles="$(XrayCoreDir)\LICENSE-Xray-core.txt" />
 		<WriteLinesToFile Condition="'$(_XrayNeeded)'=='true'" File="$(XrayCoreDir)\xray.version" Lines="$(XrayWindowsVersion)" Overwrite="true" />
 
 		<!-- Added here, not statically: on a fresh clone these files only exist after the download above -->
 		<ItemGroup>
-			<_XrayCoreFiles Include="Core\xray.exe;Core\geoip.dat;Core\geosite.dat;Core\LICENSE-Xray-core.txt" />
+			<_XrayCoreFiles Include="Core\xray.exe;Core\geoip.dat;Core\geosite.dat;Core\wintun.dll;Core\LICENSE-Xray-core.txt" />
+			<!-- wintun.dll: the Wintun driver for tunnel mode (Platforms/Windows/Tunnel.cs), shipped in the same Xray zip -->
 			<None Remove="@(_XrayCoreFiles)" />
 			<!-- ExcludeFromSingleFile: in the single-file Windows release, Core/ stays a real folder next to Derafsh.exe -->
 			<None Include="@(_XrayCoreFiles)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />

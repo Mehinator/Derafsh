@@ -179,10 +179,10 @@ namespace Derafsh.Client
                 UpdateButton.IsVisible = false;
                 UpdateLaterButton.Text = "بستن";
                 UpdateBanner.IsVisible = true;
-                // قبل از به‌روزرسانی وصل بود: دوباره وصل شو
-                if (WinUI.SelfUpdate.ShouldReconnect)
-                    Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1.5), () => { if (!isConnected && !_connecting) OnConnectButtonClicked(this, EventArgs.Empty); });
             }
+            // قبل از به‌روزرسانی وصل بود، یا برای حالت تونل با دسترسی مدیر دوباره باز شد: دوباره وصل شو
+            if (WinUI.SelfUpdate.ShouldReconnect)
+                Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1.5), () => { if (!isConnected && !_connecting) OnConnectButtonClicked(this, EventArgs.Empty); });
 #endif
             var timer = Dispatcher.CreateTimer();
             timer.Interval = TimeSpan.FromHours(12);

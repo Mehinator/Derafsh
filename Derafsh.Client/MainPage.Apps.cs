@@ -27,6 +27,9 @@ namespace Derafsh.Client
             (AppBypass.OnlySelected ? OnlyAppsMode : AllAppsMode).IsChecked = true;
             UpdateAppsHint();
             InitSitesOption();
+#if WINDOWS
+            InitTunnelOption();
+#endif
             _optionsReady = true;
         }
 

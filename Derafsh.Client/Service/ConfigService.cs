@@ -214,6 +214,30 @@ namespace Derafsh.Client.Services
                 },
             };
             if (useFragment) config["outbounds"]!.AsArray().Add(FragmentOutbound());
+            if (OwnDnsServers is { Length: > 0 } own)
+            {
+                // حالت تونل ویندوز: اسم سرور و سایت‌های مستقیم با DNS خود xray (مستقیم، نه از VPN) پیدا می‌شن
+                config["dns"] = new JsonObject { ["tag"] = "dns-own", ["servers"] = Strings(own), ["queryStrategy"] = "UseIPv4" };
+                config["routing"]!["rules"]!.AsArray().Insert(0, new JsonObject { ["type"] = "field", ["inboundTag"] = Strings(new[] { "dns-own" }), ["outboundTag"] = "direct" });
+                foreach (var o in config["outbounds"]!.AsArray().OfType<JsonObject>())
+                {
+                    string protocol = (string?)o["protocol"] ?? "";
+                    if (protocol == "freedom")
+                    {
+                        var settings = o["settings"] as JsonObject ?? new JsonObject();
+                        settings["domainStrategy"] = "UseIPv4";
+                        o["settings"] = settings;
+                    }
+                    else if (protocol is not ("blackhole" or "dns"))
+                    {
+                        var stream = o["streamSettings"] as JsonObject ?? new JsonObject();
+                        var sockopt = stream["sockopt"] as JsonObject ?? new JsonObject();
+                        sockopt["domainStrategy"] = "UseIPv4";
+                        stream["sockopt"] = sockopt;
+                        o["streamSettings"] = stream;
+                    }
+                }
+            }
             if (sites is { Sites.Count: > 0 })
             {
                 config["inbounds"]!.AsArray().Add(new JsonObject
@@ -284,6 +308,11 @@ namespace Derafsh.Client.Services
 
         // با لیست سایت: درخواست‌های خود برنامه (نگهبان اتصال و …) از این پورت، همیشه از VPN (XrayProc.OwnPort)
         public const int AppPort = 10819;
+
+        // حالت تونل ویندوز (WinUI.Tunnel): DNS اینترنت خود دستگاه. وقتی تونل روشنه، DNS ویندوز توی تونل می‌ره؛ xray‌ها
+        // (اتصال اصلی و تست‌ها) اگه اسم سرور رو از ویندوز می‌پرسیدن، جواب باید از داخل همون اتصالی می‌اومد که هنوز وصل نشده.
+        // null: مثل همیشه، DNS ویندوز
+        public static string[]? OwnDnsServers;
 
         public static bool IsIpOrRange(string site)
         {

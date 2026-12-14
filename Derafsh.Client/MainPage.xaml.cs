@@ -240,6 +240,9 @@ namespace Derafsh.Client
                 $"تکه‌تکه کردن TLS: {(SessionConfig.FragmentTls ? "روشن" : "خاموش")}",
                 $"آی‌پی تمیز کلودفلر: {(SessionConfig.CleanIp.Length > 0 ? "دارد" : "ندارد")}",
                 $"سایت‌ها: {DescribeSites()}",
+#if WINDOWS
+                $"حالت تونل: {WinUI.Tunnel.Describe()}",
+#endif
             }.Concat(ConnectionGuard.RecentEvents.Count > 0
                 ? new[] { "— رویدادهای اخیر اتصال —" }.Concat(ConnectionGuard.RecentEvents)
                 : Array.Empty<string>())
@@ -907,6 +910,9 @@ namespace Derafsh.Client
         {
             if (_connecting) { _cancelFind = true; return; }   // وسط «پیدا کردن سرور» دکمه «لغو» است
             if (isConnected) { Disconnect(); return; }
+#if WINDOWS
+            if (await RestartForTunnelAsync()) return;   // حالت تونل: اول درفش با دسترسی مدیر دوباره باز می‌شه
+#endif
             _connecting = true; _cancelFind = false;
             try
             {
@@ -1054,6 +1060,9 @@ namespace Derafsh.Client
                     return false;
                 }
 
+#if WINDOWS
+                PrepareTunnelDns();
+#endif
                 string configPath = Path.Combine(XrayProc.WorkDir, "config.json");
                 await File.WriteAllTextAsync(configPath, await BuildXrayConfigAsync(target.Config, XrayProc.SessionPort));
                 ConnectionGuard.CleanupFiles();
@@ -1100,6 +1109,10 @@ namespace Derafsh.Client
                 SendReportsSoon();
                 if (_listDownloadFailed) _ = FetchListThroughServerAsync();
                 if (_updateTag == null) _ = CheckForUpdateAsync();   // شاید گیت‌هاب قبل از اتصال جواب نداده بود
+#if WINDOWS
+                _exitIp = ip;
+                if (WinUI.Tunnel.WillRun) _ = StartTunnelAsync();
+#endif
                 return true;
             }
             catch (Exception ex)
@@ -1142,6 +1155,7 @@ namespace Derafsh.Client
 #if ANDROID
             VpnController.Stop();
 #else
+            StopTunnel("disconnect");
             DisableProxy(); xrayProcess?.Dispose(); xrayProcess = null; KillXray();
 #endif
             isConnected = false;
@@ -1168,7 +1182,7 @@ namespace Derafsh.Client
             foreach (var p in Process.GetProcessesByName("xray"))
                 try
                 {
-                    if (XrayProc.IsTestProcess(p.Id)) continue;
+                    if (XrayProc.IsTestProcess(p.Id) || WinUI.Tunnel.IsTunnelProcess(p.Id)) continue;   // xray حالت تونل رو Tunnel خودش می‌بنده
                     string? path = p.MainModule?.FileName;
                     if (path != null && string.Equals(Path.GetFullPath(path), own, StringComparison.OrdinalIgnoreCase)) p.Kill();
                 }
@@ -1179,6 +1193,7 @@ namespace Derafsh.Client
         public static void CleanupOnExit()
         {
 #if WINDOWS
+            WinUI.Tunnel.StopNow("exit");   // اول تونل، با Ctrl+Break تا مسیرهای ویندوز رو خودش برداره
             RestoreProxy();   // فقط اگه خود درفش پروکسی رو عوض کرده بود
             KillXray();
 #endif

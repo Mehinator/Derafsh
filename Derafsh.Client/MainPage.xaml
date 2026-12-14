@@ -281,6 +281,17 @@
                 <Label Text="اتصال" Style="{StaticResource SectionLabel}" Margin="0,8,0,0" />
                 <Border Style="{StaticResource Card}" Padding="12,8">
                     <VerticalStackLayout Spacing="2">
+                        <!-- Windows tunnel mode (WinUI.Tunnel): every program through the VPN, not only those that read the Windows proxy -->
+                        <Grid x:Name="TunnelRow" ColumnDefinitions="Auto,*" ColumnSpacing="4" IsVisible="False">
+                            <CheckBox x:Name="TunnelCheck" Color="{StaticResource TextSecondary}" VerticalOptions="Center" CheckedChanged="OnTunnelChanged"
+                                      SemanticProperties.Description="حالت تونل: همه‌ی برنامه‌های ویندوز از VPN" />
+                            <Label Grid.Column="1" Text="حالت تونل: همه‌ی برنامه‌های ویندوز از VPN، نه فقط مرورگرها" Style="{StaticResource OptionLabel}">
+                                <Label.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnTunnelLabelTapped" />
+                                </Label.GestureRecognizers>
+                            </Label>
+                        </Grid>
+                        <Label x:Name="TunnelHint" Style="{StaticResource MetaLabel}" LineBreakMode="WordWrap" IsVisible="False" Margin="40,0,8,6" />
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4">
                             <CheckBox x:Name="IranDirectCheck" Color="{StaticResource TextSecondary}" VerticalOptions="Center" CheckedChanged="OnIranDirectChanged"
                                       SemanticProperties.Description="برنامه‌ها و سایت‌های ایرانی بدون VPN" />

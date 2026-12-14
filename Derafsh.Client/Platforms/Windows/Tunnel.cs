@@ -219,7 +219,7 @@ namespace Derafsh.Client.WinUI
             // امتحان: curl ویندوز پروکسی رو نمی‌خونه، پس فقط از راه تونل به VPN می‌رسه و باید IP سرور رو ببینه؛ خود درفش
             // (مستقیم) باید IP واقعی رو ببینه
             string? dnsResult = await TimeAsync(async () => string.Join(",", (await Dns.GetHostAddressesAsync("www.google.com")).Select(a => a.ToString())));
-            Log("DNS www.google.com through Windows: " + dnsResult);
+            Log("DNS www.google.com through Windows (fake IP 198.18.x expected): " + dnsResult);
             string curl = Path.Combine(Environment.SystemDirectory, "curl.exe");
             string? tunnelIp = null;
             if (File.Exists(curl))
@@ -384,9 +384,13 @@ namespace Derafsh.Client.WinUI
                         ["autoOutboundsInterface"] = "auto",
                         ["autoSystemWfpBlockLeak"] = new JsonArray("dns"),
                     },
+                    // IP ساختگی برمی‌گرده به اسم سایت، پیش از مسیریابی؛ از روی همون اسم (نه محتوای اتصال)، پس بی‌معطلی
+                    ["sniffing"] = new JsonObject { ["enabled"] = true, ["destOverride"] = new JsonArray("fakedns"), ["metadataOnly"] = true },
                 }),
-                // DNS برنامه‌ها: از داخل VPN (DoH از راه اتصال اصلی)، فقط IPv4 چون تونل IPv4 است
-                ["dns"] = new JsonObject { ["servers"] = new JsonArray("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"), ["queryStrategy"] = "UseIPv4" },
+                // DNS برنامه‌ها: IP ساختگی (FakeDNS)، فوری. اسم سایت به اتصال اصلی می‌رسه و خود سرور پیداش می‌کنه، مثل مرورگرها
+                // از راه پروکسی ویندوز. تست دوم مهران با DoH از داخل VPN: هر اسم تازه ۰٫۵ تا ۴ ثانیه
+                ["fakedns"] = new JsonArray(new JsonObject { ["ipPool"] = "198.18.0.0/15", ["poolSize"] = 65535 }),
+                ["dns"] = new JsonObject { ["servers"] = new JsonArray("fakedns"), ["queryStrategy"] = "UseIPv4" },
                 ["outbounds"] = new JsonArray(
                     new JsonObject { ["tag"] = "derafsh", ["protocol"] = "socks", ["settings"] = new JsonObject { ["address"] = "127.0.0.1", ["port"] = XrayProc.SessionPort } },
                     new JsonObject { ["tag"] = "direct", ["protocol"] = "freedom" },

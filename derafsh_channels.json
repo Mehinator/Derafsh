@@ -2,13 +2,13 @@
  "accepted": {
   "configshub": {
    "added": "2026-12-08",
-   "fails": 0,
+   "fails": 1,
    "name": "ConfigsHUB",
    "ok_at_check": 15
   },
   "persianvpnhub": {
    "added": "2026-12-08",
-   "fails": 7,
+   "fails": 0,
    "name": "persianvpnhub",
    "ok_at_check": 12
   }

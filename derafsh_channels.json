@@ -2,7 +2,7 @@
  "accepted": {
   "configshub": {
    "added": "2026-12-08",
-   "fails": 8,
+   "fails": 9,
    "name": "ConfigsHUB",
    "ok_at_check": 15
   },

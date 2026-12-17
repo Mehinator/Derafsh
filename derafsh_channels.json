@@ -1,11 +1,5 @@
 {
  "accepted": {
-  "configshub": {
-   "added": "2026-12-08",
-   "fails": 11,
-   "name": "ConfigsHUB",
-   "ok_at_check": 15
-  },
   "persianvpnhub": {
    "added": "2026-12-08",
    "fails": 0,
@@ -15,7 +9,15 @@
  },
  "offset": 0,
  "pending": {},
- "rejected": {},
+ "rejected": {
+  "configshub": {
+   "at": 1797495469,
+   "name": "ConfigsHUB",
+   "ok": 0,
+   "removed": true,
+   "tested": 0
+  }
+ },
  "sources": [
   "chillguy_vpn",
   "cook_vpn",

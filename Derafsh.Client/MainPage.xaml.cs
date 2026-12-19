@@ -71,12 +71,15 @@ namespace Derafsh.Client
             InitializeComponent();
             BindingContext = this;
             ServerListView.ItemsSource = ServerGroups;
-            BrandLabel.Text = $"DERAFSH  ·  {typeof(MainPage).Assembly.GetName().Version?.ToString(3)}";
-            VersionLabel.Text = BrandLabel.Text;
-            GeminiCheck.IsChecked = Preferences.Default.Get("require_gemini", false);
+            VersionLabel.Text = $"DERAFSH  ·  {typeof(MainPage).Assembly.GetName().Version?.ToString(3)}";
+
+            GeminiCheck.IsToggled = Preferences.Default.Get("require_gemini", false);
             InitIranOption();
             RefreshListPicker();
             SetConnState(ConnState.Disconnected);
+            HomeView.SizeChanged += (_, _) => LayoutHome();
+            HomeHeader.SizeChanged += (_, _) => LayoutHome();
+            HomeControls.SizeChanged += (_, _) => LayoutHome();
 #if WINDOWS
             RestoreProxy();   // اگه دفعه‌ی قبل برنامه وسط اتصال بسته شده، پروکسی قبلی کاربر برمی‌گرده
 #endif
@@ -166,9 +169,16 @@ namespace Derafsh.Client
 #if ANDROID
             ApplySystemBarInsets();
 #endif
+            double homeInset = Math.Max(16, (width - RootGrid.Padding.HorizontalThickness - 520) / 2);
+            var homePadding = new Thickness(homeInset, 4, homeInset, 0);
+            if (HomeView.Padding != homePadding)
+            {
+                HomeView.Padding = homePadding;
+                LayoutHome();
+            }
             bool compact = width < 640;
-            double side = compact ? 14 : Math.Max(24, (width - 880) / 2);
-            ServersView.Padding = new Thickness(side, compact ? 12 : 16, side, 8);
+            double side = compact ? 16 : Math.Max(24, (width - 880) / 2);
+            ServersView.Padding = new Thickness(side, compact ? 4 : 8, side, 8);
             if (_compact != compact)
             {
                 _compact = compact;
@@ -196,14 +206,53 @@ namespace Derafsh.Client
 #endif
 
         private void OnOpenServersClicked(object sender, EventArgs e) => OpenServers(online: false);
+        // سه دکمه‌ی پایین صفحه (خانه، سرورها، تنظیمات)؛ روی همه‌ی صفحه‌ها همون‌جان
         private void OnBackToHomeClicked(object sender, EventArgs e) => ShowView(HomeView);
         private void OnOpenSettingsClicked(object sender, EventArgs e) => ShowView(SettingsView);
-        private void OnSettingsBackClicked(object sender, EventArgs e) => ShowView(HomeView);
 
         private void ShowView(View view)
         {
             foreach (var v in new View[] { HomeView, ServersView, SettingsView, AppsView }) v.IsVisible = v == view;
-            if (view == HomeView) UpdateHome();
+            var current = view == HomeView ? NavHome : view == ServersView ? NavServers : NavSettings;   // «برنامه‌ها و VPN» زیر تنظیماته
+            foreach (var (tab, icon, label) in new[] { (NavHome, NavHomeIcon, NavHomeLabel), (NavServers, NavServersIcon, NavServersLabel), (NavSettings, NavSettingsIcon, NavSettingsLabel) })
+            {
+                bool on = tab == current;
+                tab.BackgroundColor = on ? Res<Color>("SurfaceRaised") : Colors.Transparent;
+                var color = Res<Color>(on ? "Iris" : "TextSecondary");
+                icon.Stroke = new SolidColorBrush(color);
+                label.TextColor = color;
+            }
+            if (view == HomeView) { UpdateHome(); ShowSessionTime(); }
+        }
+
+        private const double HeroRatio = 870.0 / 1160;  // hero_night.jpg و hero_day.jpg (ارتفاع به عرض)
+        private const double MaxHeroRatio = 1.0;         // روی گوشی‌های بلند عکس بلندتر می‌شه و از دو طرف بریده می‌شه (AspectFill)، تا جای خالی نمونه
+        private const double RingOverlap = 44;          // دایره‌ی اتصال چقدر روی پایین عکس می‌افته
+        private const double MinHero = 96;
+
+        private void LayoutHome()
+        {
+            double inner = HomeView.Width - HomeView.Padding.HorizontalThickness;
+            double room = HomeView.Height - HomeView.Padding.VerticalThickness - HomeHeader.Height;
+            if (inner <= 0 || room <= 0 || HomeControls.Height <= 0) return;
+
+            // «تغییر مکان» (not connected) and «تعویض سرور» (connected) share one slot under the card. While both are hidden
+            // (connecting) the slot's room stays there, so the picture doesn't jump and no band opens above it.
+            bool slotEmpty = !ManualSwitchButton.IsVisible && !ChangePlaceButton.IsVisible;
+            var bodyMargin = new Thickness(0, 0, 0, slotEmpty ? ManualSwitchButton.HeightRequest + HomeControls.Spacing : 0);
+            if (HomeBody.Margin != bodyMargin) HomeBody.Margin = bodyMargin;
+
+            // Reserve room for the switch action so the centered banner stays steady.
+            double controls = HomeControls.Height + bodyMargin.Bottom;
+            double heroH = Math.Min(room - controls + RingOverlap - 8, inner * MaxHeroRatio);
+            double heroW = Math.Min(inner, heroH / HeroRatio);
+            bool showHero = heroH >= MinHero;
+            Landscape.IsVisible = showHero;
+            var margin = new Thickness(0, showHero ? -RingOverlap : 0, 0, 0);
+            if (HomeControls.Margin != margin) HomeControls.Margin = margin;
+            if (!showHero) return;
+            if (Math.Abs(Landscape.WidthRequest - Math.Floor(heroW)) >= 1) Landscape.WidthRequest = Math.Floor(heroW);
+            if (Math.Abs(Landscape.HeightRequest - Math.Floor(heroH)) >= 1) Landscape.HeightRequest = Math.Floor(heroH);
         }
 
         // دکمه‌ی برگشت اندروید: به صفحه‌ی قبلی، نه بیرون از برنامه
@@ -819,10 +868,10 @@ namespace Derafsh.Client
 
         // ---------- صفحه‌ی اصلی ----------
 
-        private bool RequireGemini => GeminiCheck.IsChecked;
+        private bool RequireGemini => GeminiCheck.IsToggled;
 
-        private void OnGeminiLabelTapped(object sender, TappedEventArgs e) => GeminiCheck.IsChecked = !GeminiCheck.IsChecked;
-        private void OnGeminiOptionChanged(object sender, CheckedChangedEventArgs e)
+        private void OnGeminiLabelTapped(object sender, TappedEventArgs e) => GeminiCheck.IsToggled = !GeminiCheck.IsToggled;
+        private void OnGeminiOptionChanged(object sender, ToggledEventArgs e)
         {
             Preferences.Default.Set("require_gemini", e.Value);
             UpdateHome();
@@ -845,6 +894,61 @@ namespace Derafsh.Client
 
         private enum ConnState { Disconnected, Finding, Connecting, Connected }
         private bool _connecting, _cancelFind;
+
+        private readonly Stopwatch _session = new();
+        private IDispatcherTimer? _sessionTimer;
+
+        private string _connectionDetails = "";
+
+        private async void OnDetailsClicked(object sender, EventArgs e)
+        {
+            // One fact per line. Latin parts (place, IP) are isolated (LRI…PDI) so they keep their own order in RTL text.
+            var lines = new List<string>();
+            if (LocationTitleLabel.IsVisible) lines.Add(LocationTitleLabel.Text);
+            var parts = _connectionDetails.Split("  ·  ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string part = parts[i];
+                if (i == 0) lines.Add($"سرور: {part}");
+                else if (part.StartsWith("IP ", StringComparison.Ordinal))
+                {
+                    string ip = part[3..];
+                    lines.Add(System.Net.IPAddress.TryParse(ip, out _) ? $"آی‌پی خروجی: \u2066{ip}\u2069" : $"آی‌پی {ip}");
+                }
+                else if (part.Any(c => c is >= '\u0600' and <= '\u06FF')) lines.Add(part);
+                else lines.Add($"محل خروجی: \u2066{part}\u2069");
+            }
+            await DisplayAlertAsync("جزئیات اتصال", string.Join("\n", lines), "بستن");
+        }
+
+        private void ShowSession(bool connected)
+        {
+            if (connected == _session.IsRunning) return;
+            Sunrise.CancelAnimations();
+            _ = Sunrise.FadeToAsync(connected ? 1 : 0, 450, Easing.CubicInOut);
+            if (!connected)
+            {
+                _sessionTimer?.Stop();
+                _session.Reset();
+                SessionTime.Text = "00:00:00";
+                return;
+            }
+
+            _session.Start();
+            if (_sessionTimer == null)
+            {
+                _sessionTimer = Dispatcher.CreateTimer();
+                _sessionTimer.Interval = TimeSpan.FromSeconds(1);
+                _sessionTimer.Tick += (_, _) => { if (HomeView.IsVisible) ShowSessionTime(); };
+            }
+            _sessionTimer.Start();
+        }
+
+        private void ShowSessionTime()
+        {
+            var elapsed = _session.Elapsed;
+            SessionTime.Text = $"{(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
+        }
 
         private void SetConnState(ConnState state, string? detail = null)
         {
@@ -878,14 +982,28 @@ namespace Derafsh.Client
 #if WINDOWS
             WinUI.Tray.SetTooltip(on ? $"درفش · وصل به {_currentServer?.City ?? Preferences.Default.Get("connected_name", "")}" : $"درفش · {stateText}");
 #endif
-            ConnectButton.Style = Res<Style>(on ? "ConnectCircleOn" : "ConnectCircle");
-            ConnectButton.Text = text;
+            ShowSession(on);
+            // دایره: بنفش (اتصال)، طلایی (در حال کار؛ وسط پیدا کردن سرور «لغو»)، سبز (وصل). اسمش برای صفحه‌خوان همون کاریه که می‌کنه
+            ConnCircle.BackgroundColor = Res<Color>(on ? "Success" : busy ? "Accent" : "Iris");
+            ConnCircle.Opacity = state == ConnState.Connecting ? 0.75 : 1;
+            ConnBusyLabel.IsVisible = state == ConnState.Finding;
+            ConnStateLabel.TextColor = Res<Color>(on ? "Success" : busy ? "Accent" : "TextPrimary");
             SemanticProperties.SetDescription(ConnectButton, text);
+            ToolTipProperties.SetText(ConnectButton, text);
             ConnectButton.IsEnabled = state != ConnState.Connecting;
             ConnRing.Stroke = new SolidColorBrush(Res<Color>(on ? "Success" : busy ? "Warning" : "Hairline"));
             ConnStateLabel.Text = stateText;
-            ConnDetailLabel.Text = detail;
+            ConnDetailLabel.IsVisible = !string.IsNullOrWhiteSpace(detail);
+            SunriseCaption.IsVisible = on;
+            SessionTime.IsVisible = on;
+            _connectionDetails = on ? detail : "";
+            DetailsButton.IsVisible = on && !string.IsNullOrWhiteSpace(detail);
+            // Keep verification failures visible. Only collapse the technical IP report.
+            int ipStart = detail.IndexOf("  ·  IP ", StringComparison.Ordinal);
+            bool verified = on && ipStart > 0 && System.Net.IPAddress.TryParse(detail[(ipStart + "  ·  IP ".Length)..].Trim(), out _);
+            ConnDetailLabel.Text = verified ? detail.Split("  ·  ")[0] : detail;
             ManualSwitchButton.IsVisible = on;
+            ChangePlaceButton.IsVisible = !on && !busy;
 
             MiniDot.Color = Res<Color>(on ? "Success" : busy ? "Warning" : "TextMuted");
             MiniStateLabel.Text = mini;

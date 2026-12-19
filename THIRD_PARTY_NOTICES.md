@@ -135,3 +135,13 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
+
+## Katibeh
+
+[Katibeh Regular](https://github.com/google/fonts/tree/main/ofl/katibeh) by KB Studio is distributed under the SIL Open Font License 1.1.
+The app includes the [copyright and license](Derafsh.Client/Resources/Raw/katibeh_ofl.txt).
+
+## Sahel
+
+[Sahel](https://github.com/rastikerdar/sahel-font) by Saber Rastikerdar is distributed under the SIL Open Font License 1.1.
+The app includes the [copyright and license](Derafsh.Client/Resources/Raw/sahel_license.txt).

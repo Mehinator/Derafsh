@@ -15,8 +15,8 @@
 
 		<ApplicationTitle>Derafsh</ApplicationTitle>
 		<ApplicationId>com.derafsh.client</ApplicationId>
-		<ApplicationDisplayVersion>1.16.0</ApplicationDisplayVersion>
-		<ApplicationVersion>30</ApplicationVersion>
+		<ApplicationDisplayVersion>1.17.0</ApplicationDisplayVersion>
+		<ApplicationVersion>31</ApplicationVersion>
 		<Version>1.7.0</Version>
 
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">12.0</SupportedOSPlatformVersion>
@@ -39,8 +39,8 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<MauiIcon Include="Resources\AppIcon\appicon.png" Color="#100B15" />
-    <MauiSplashScreen Include="Resources\Splash\splash.png" Color="#100B15" BaseSize="128,128" />
+		<MauiIcon Include="Resources\AppIcon\appicon.png" Color="#100F24" />
+    <MauiSplashScreen Include="Resources\Splash\splash.png" Color="#100F24" BaseSize="128,128" />
 		<MauiImage Include="Resources\Images\*" />
 		<MauiImage Update="Resources\Images\dotnet_bot.png" Resize="True" BaseSize="300,185" />
 		<MauiFont Include="Resources\Fonts\*" />

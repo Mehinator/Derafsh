@@ -13,15 +13,15 @@ namespace Derafsh.Client
 
         private void InitIranOption()
         {
-            IranDirectCheck.IsChecked = AppBypass.IranDirect;
+            IranDirectCheck.IsToggled = AppBypass.IranDirect;
 #if ANDROID
-            ChooseAppsButton.IsVisible = true;
+            ChooseAppsRow.IsVisible = true;
 #else
-            IranDirectLabel.Text = "سایت‌های ایرانی بدون VPN (بانک‌ها، درگاه پرداخت، سایت‌های ‎.ir‎)";
+            IranDirectLabel.Text = "سایت‌های ایرانی بدون VPN";
             SemanticProperties.SetDescription(IranDirectCheck, "سایت‌های ایرانی بدون VPN");
 #endif
-            FragmentCheck.IsChecked = SessionConfig.FragmentTls;
-            ReportsCheck.IsChecked = CommunityReports.Enabled;
+            FragmentCheck.IsToggled = SessionConfig.FragmentTls;
+            ReportsCheck.IsToggled = CommunityReports.Enabled;
             CleanIpEntry.Text = SessionConfig.CleanIp;
             AppsList.ItemsSource = _appRows;
             (AppBypass.OnlySelected ? OnlyAppsMode : AllAppsMode).IsChecked = true;
@@ -33,9 +33,9 @@ namespace Derafsh.Client
             _optionsReady = true;
         }
 
-        private void OnIranDirectLabelTapped(object sender, TappedEventArgs e) => IranDirectCheck.IsChecked = !IranDirectCheck.IsChecked;
-        private void OnFragmentLabelTapped(object sender, TappedEventArgs e) => FragmentCheck.IsChecked = !FragmentCheck.IsChecked;
-        private void OnReportsLabelTapped(object sender, TappedEventArgs e) => ReportsCheck.IsChecked = !ReportsCheck.IsChecked;
+        private void OnIranDirectLabelTapped(object sender, TappedEventArgs e) => IranDirectCheck.IsToggled = !IranDirectCheck.IsToggled;
+        private void OnFragmentLabelTapped(object sender, TappedEventArgs e) => FragmentCheck.IsToggled = !FragmentCheck.IsToggled;
+        private void OnReportsLabelTapped(object sender, TappedEventArgs e) => ReportsCheck.IsToggled = !ReportsCheck.IsToggled;
 
         // آی‌پی تمیز کلودفلر (ConfigService.CleanIp): فقط IP خود کلودفلر قبوله. کانفیگ‌های پشت کلودفلر از نو تست می‌شن، و اگه
         // همین الان به یکی‌شون وصلیم، اتصال با آی‌پی تازه
@@ -108,21 +108,21 @@ namespace Derafsh.Client
         }
 
         // گزارش ناشناس نتیجه‌ی تست‌ها (CommunityReports)؛ خاموش کردنش گزارش‌های فرستاده‌نشده رو هم پاک می‌کنه
-        private void OnReportsChanged(object sender, CheckedChangedEventArgs e)
+        private void OnReportsChanged(object sender, ToggledEventArgs e)
         {
             if (!_optionsReady) return;
             CommunityReports.Enabled = e.Value;
         }
 
         // تکه‌تکه کردن TLS: تست‌های بعدی و اتصال با تنظیم تازه؛ اگه وصلیم، همین الان
-        private void OnFragmentChanged(object sender, CheckedChangedEventArgs e)
+        private void OnFragmentChanged(object sender, ToggledEventArgs e)
         {
             if (!_optionsReady) return;
             SessionConfig.FragmentTls = e.Value;
             _ = ApplyRoutingChangeAsync();
         }
 
-        private void OnIranDirectChanged(object sender, CheckedChangedEventArgs e)
+        private void OnIranDirectChanged(object sender, ToggledEventArgs e)
         {
             if (!_optionsReady) return;
             AppBypass.IranDirect = e.Value;

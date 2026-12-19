@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Derafsh theme (Theme.xaml): status bar and system accents -->
-    <color name="colorPrimary">#100B15</color>
-    <color name="colorPrimaryDark">#100B15</color>
-    <color name="colorAccent">#F2C14E</color>
+    <color name="colorPrimary">#100F24</color>
+    <color name="colorPrimaryDark">#100F24</color>
+    <color name="colorAccent">#C2AEFF</color>
 </resources>

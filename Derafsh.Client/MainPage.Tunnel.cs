@@ -4,9 +4,9 @@ namespace Derafsh.Client
     // اتصال خاموش. بدون دسترسی مدیر، «اتصال» اول درفش رو با دسترسی مدیر دوباره باز می‌کنه که خودش وصل می‌شه.
     public partial class MainPage
     {
-        private void OnTunnelLabelTapped(object sender, TappedEventArgs e) => TunnelCheck.IsChecked = !TunnelCheck.IsChecked;
+        private void OnTunnelLabelTapped(object sender, TappedEventArgs e) => TunnelCheck.IsToggled = !TunnelCheck.IsToggled;
 
-        private async void OnTunnelChanged(object sender, CheckedChangedEventArgs e)
+        private async void OnTunnelChanged(object sender, ToggledEventArgs e)
         {
 #if WINDOWS
             if (!_optionsReady) return;
@@ -32,7 +32,7 @@ namespace Derafsh.Client
         private void InitTunnelOption()
         {
             TunnelRow.IsVisible = true;
-            TunnelCheck.IsChecked = WinUI.Tunnel.Enabled;
+            TunnelCheck.IsToggled = WinUI.Tunnel.Enabled;
             ShowTunnelHint();
         }
 

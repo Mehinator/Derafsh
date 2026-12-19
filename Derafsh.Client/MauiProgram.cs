@@ -11,11 +11,10 @@ namespace Derafsh.Client
                 .UseMauiApp<App>()
                 .ConfigureFonts(fonts =>
                 {
-                    fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
-                    fonts.AddFont("OpenSans-Semibold.ttf", "OpenSansSemibold");
-                    fonts.AddFont("Vazirmatn-Regular.ttf", "VazirmatnRegular");   // متن برنامه (فارسی)
-                    fonts.AddFont("Vazirmatn-SemiBold.ttf", "VazirmatnSemiBold");
-                    fonts.AddFont("Vazirmatn-Bold.ttf", "VazirmatnBold");   // واژه‌نشان «درفش»
+                    fonts.AddFont("Katibeh-Regular.ttf", "Katibeh");
+                    fonts.AddFont("Sahel.ttf", "SahelRegular");
+                    fonts.AddFont("Sahel-SemiBold.ttf", "SahelSemiBold");
+                    fonts.AddFont("Sahel-Bold.ttf", "SahelBold");
                 });
 
 #if WINDOWS

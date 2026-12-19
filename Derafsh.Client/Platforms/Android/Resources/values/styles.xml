@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dialogs (DisplayAlertAsync, action sheets) in Derafsh's colors (Resources/Styles/Theme.xaml) instead of the
+         Material grey. Same name as MAUI's own dialog theme (Microsoft.Maui.aar), so the app's version replaces it. -->
+    <style name="MauiAlertDialogTheme" parent="ThemeOverlay.MaterialComponents.MaterialAlertDialog">
+        <item name="colorSurface">#1D1B38</item>
+        <item name="colorOnSurface">#FAF8FF</item>
+        <item name="colorPrimary">#C2AEFF</item>
+        <item name="colorAccent">#C2AEFF</item>
+        <item name="colorBackgroundFloating">#1D1B38</item>
+        <item name="android:colorBackgroundFloating">#1D1B38</item>
+        <item name="android:textColorPrimary">#FAF8FF</item>
+        <item name="android:textColorSecondary">#D1CDE8</item>
+        <item name="elevationOverlayEnabled">false</item>
+        <item name="android:windowBackground">@drawable/derafsh_dialog_bg</item>
+        <item name="shapeAppearanceMediumComponent">@style/DerafshDialogShape</item>
+    </style>
+
+    <style name="DerafshDialogShape" parent="ShapeAppearance.MaterialComponents.MediumComponent">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">18dp</item>
+    </style>
+</resources>

@@ -201,15 +201,15 @@ namespace Derafsh.Client.Services
                 }),
                 ["dns"] = Dns(),
                 ["outbounds"] = new JsonArray(outbound,
-                    new JsonObject { ["protocol"] = "freedom", ["tag"] = "direct" },
+                    DirectOutbound(),
                     new JsonObject { ["protocol"] = "blackhole", ["tag"] = "block" },
                     new JsonObject { ["protocol"] = "dns", ["tag"] = "dns-out" }),
-                // روتینگ آزاد (AsIs)، با یه استثنا: QUIC (UDP پورت 443) بسته می‌شه.
+                // روتینگ آزاد (RoutingStrategy پایین)، با یه استثنا: QUIC (UDP پورت 443) بسته می‌شه.
                 // اینستاگرام و یوتیوب اول QUIC امتحان می‌کنن؛ خیلی از کانفیگ‌های رایگان UDP رو بد رد می‌کنن و ویدیو وسطش
                 // می‌ایسته تا برنامه دیر به TCP برگرده. با بستنش، برنامه‌ها همون اول از TCP می‌رن (کاری که v2rayNG هم می‌کنه).
                 ["routing"] = new JsonObject
                 {
-                    ["domainStrategy"] = "AsIs",
+                    ["domainStrategy"] = RoutingStrategy,
                     ["rules"] = Rules(iranDirect, sites),
                 },
             };
@@ -278,16 +278,28 @@ namespace Derafsh.Client.Services
         private static readonly string[] IranDomains = { "domain:ir", "domain:digikala.com", "domain:aparat.com", "domain:torob.com", "domain:filimo.com",
                                                          "domain:basalam.com", "domain:sheypoor.com", "domain:digistyle.com", "domain:snapp.taxi" };
 
-        private static JsonObject Sniffing()
-        {
-            var sniffing = new JsonObject { ["enabled"] = true, ["destOverride"] = new JsonArray("http", "tls") };
+        // اسم سایت (از TLS یا HTTP) جای IP مقصد می‌شینه و خود سرور اسم رو پیدا می‌کنه.
+        // اندروید تا ۱.۱۶ فقط برای انتخاب مسیر می‌خوندش (routeOnly) و به همون IPای وصل می‌شد که برنامه گرفته بود. گزارش کاربرها
+        // (همراه اول، ۱۹ دسامبر ۲۰۲۶): «زود وصل می‌شه ولی اینستا و یوتیوب با هیچ سروری باز نمی‌شن». DNS همراه اول برای این دو
+        // 10.10.34.36 (صفحه‌ی فیلتر) می‌ده. برنامه‌ای که قبل از اتصال این جواب رو گرفته و نگه داشته (یا DNS خصوصی ایرانی داره)،
+        // با VPN هم سراغ همون IP می‌رفت: شبکه‌ی داخلی حساب می‌شد و مستقیم می‌رفت. تست روی گوشی با DNS همراه اول، با همون Xray:
+        // قبلاً اینستا، یوتیوب و googlevideo هر سه ✗؛ حالا هر سه ✓، و دیجی‌کالا و دیوار مثل قبل مستقیم.
+        private static JsonObject Sniffing() => new() { ["enabled"] = true, ["destOverride"] = new JsonArray("http", "tls") };
+
 #if ANDROID
-            // اندروید: تونل فقط IPv4 می‌ده؛ IP اصلی سر جاش می‌مونه (اسم سایت فقط برای انتخاب مسیر خونده می‌شه)، تا قانون
-            // IPهای ایران کار کنه و سایت ایرانی مستقیم به همون IP وصل بشه، بدون DNS اضافه
-            sniffing["routeOnly"] = true;
+        // اندروید: مقصد حالا اسم سایته، پس برای قانون IPهای ایران و شبکه‌ی داخلی همون‌جا به IP تبدیل می‌شه، با DNS خود xray
+        // (همونی که برنامه‌ها هم ازش می‌پرسن، پس معمولاً از حافظه‌ش). سایت مستقیم هم با همون DNS پیدا می‌شه: xray نسخه‌ی
+        // لینوکسی روی گوشی‌های ۳۲ بیتی DNS خود گوشی رو پیدا نمی‌کنه.
+        private const string RoutingStrategy = "IPOnDemand";
+        private static JsonObject DirectOutbound() => new()
+        {
+            ["protocol"] = "freedom", ["tag"] = "direct", ["settings"] = new JsonObject { ["domainStrategy"] = "UseIPv4" },
+        };
+#else
+        // ویندوز: برنامه‌ها از پروکسی اسم سایت رو می‌دن؛ قانون IP فقط به مقصدهای IP می‌رسه (برای همین IranDomains هست)
+        private const string RoutingStrategy = "AsIs";
+        private static JsonObject DirectOutbound() => new() { ["protocol"] = "freedom", ["tag"] = "direct" };
 #endif
-            return sniffing;
-        }
 
         // DNS گوشی (اندروید): هر درخواست DNS که از تونل می‌اومد، یه اتصال تازه به سرور باز می‌کرد (TCP + TLS + ...)، یعنی
         // برای هر اسم سایت تازه نیم تا چند ثانیه معطلی، و روی سرورهایی که UDP رو رد نمی‌کنن اصلاً جواب نمی‌اومد.

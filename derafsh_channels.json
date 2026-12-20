@@ -41,6 +41,30 @@
    "ok": 0,
    "tested": 0
   },
+  "kp09bn7y": {
+   "at": 1797776071,
+   "name": "kp09bn7y",
+   "ok": 0,
+   "tested": 0
+  },
+  "radikal1_2006": {
+   "at": 1797776073,
+   "name": "Radikal1_2006",
+   "ok": 0,
+   "tested": 0
+  },
+  "raydikalx": {
+   "at": 1797776072,
+   "name": "Raydikalx",
+   "ok": 0,
+   "tested": 16
+  },
+  "v2adikal": {
+   "at": 1797776072,
+   "name": "v2adikal",
+   "ok": 0,
+   "tested": 0
+  },
   "v2ryng01": {
    "at": 1797725612,
    "name": "v2ryNG01",

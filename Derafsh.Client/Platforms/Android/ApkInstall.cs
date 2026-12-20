@@ -1,0 +1,53 @@
+using System.Text.RegularExpressions;
+using Android.Content;
+using Android.OS;
+
+namespace Derafsh.Client
+{
+    // به‌روزرسانی از داخل برنامه (۲۰ دسامبر ۲۰۲۶): قبلاً «دانلود» فایل apk رو توی مرورگر باز می‌کرد و کاربر باید خودش پیداش
+    // می‌کرد و نصبش می‌کرد. حالا درفش خودش دانلود می‌کنه (UpdateDownload) و نصب‌کننده‌ی اندروید رو باز می‌کنه؛ کاربر فقط «نصب» می‌زنه.
+    // بار اول اندروید ۸ به بعد می‌پرسه «نصب برنامه از این منبع» مجاز باشه یا نه (REQUEST_INSTALL_PACKAGES توی مانیفست).
+    internal static class ApkInstall
+    {
+        // اندروید ۷ به بعد: پوشه‌ی cache خود برنامه، که نصب‌کننده از راه FileProvider خود MAUI (cache-path) می‌خونه.
+        // اندروید ۶ نصب‌کننده فقط file:// قبول می‌کنه و باید خودش فایل رو بخونه: پوشه‌ی cache حافظه‌ی بیرونی
+        public static string? Dir
+        {
+            get
+            {
+                var ctx = Android.App.Application.Context;
+                var root = Build.VERSION.SdkInt >= BuildVersionCodes.N ? ctx.CacheDir : ctx.ExternalCacheDir;
+                return root == null ? null : Path.Combine(root.AbsolutePath, "update");
+            }
+        }
+
+        public static void Install(string apk)
+        {
+            var ctx = Android.App.Application.Context;
+            var file = new Java.IO.File(apk);
+            var uri = Build.VERSION.SdkInt >= BuildVersionCodes.N
+                ? AndroidX.Core.Content.FileProvider.GetUriForFile(ctx, ctx.PackageName + ".fileProvider", file)
+                : Android.Net.Uri.FromFile(file);
+            var intent = new Intent(Intent.ActionView);
+            intent.SetDataAndType(uri, "application/vnd.android.package-archive");
+            intent.AddFlags(ActivityFlags.GrantReadUriPermission);
+            if (Platform.CurrentActivity is { } activity) activity.StartActivity(intent);
+            else { intent.AddFlags(ActivityFlags.NewTask); ctx.StartActivity(intent); }
+        }
+
+        // فایل‌های نسخه‌هایی که الان نصب‌ان یا قدیمی‌ترن (هر کدوم ۳۰ تا ۶۰ مگابایت)
+        public static void Cleanup(Version current)
+        {
+            try
+            {
+                if (Dir is not { } dir || !Directory.Exists(dir)) return;
+                foreach (var f in Directory.GetFiles(dir))
+                {
+                    var m = Regex.Match(Path.GetFileName(f), @"v(\d+\.\d+\.\d+)");
+                    if (!m.Success || !Version.TryParse(m.Groups[1].Value, out var v) || v <= current) File.Delete(f);
+                }
+            }
+            catch { }
+        }
+    }
+}

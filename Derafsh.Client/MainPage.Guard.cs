@@ -183,6 +183,23 @@ namespace Derafsh.Client
             // قبل از به‌روزرسانی وصل بود، یا برای حالت تونل با دسترسی مدیر دوباره باز شد: دوباره وصل شو
             if (WinUI.SelfUpdate.ShouldReconnect)
                 Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1.5), () => { if (!isConnected && !_connecting) OnConnectButtonClicked(this, EventArgs.Empty); });
+#elif ANDROID
+            var running = typeof(MainPage).Assembly.GetName().Version ?? new Version(0, 0);
+            ApkInstall.Cleanup(running);
+            // همین الان از داخل برنامه به‌روز شد (نصب‌کننده‌ی اندروید درفش قبلی رو بست، و VPN رو هم)؛ اگه قبلش وصل بود، دوباره وصل شو
+            if (Version.TryParse(Preferences.Default.Get(InstallingKey, ""), out var installed) && running >= installed)
+            {
+                bool reconnect = Preferences.Default.Get(ReconnectKey, false);
+                Preferences.Default.Remove(InstallingKey);
+                Preferences.Default.Remove(ReconnectKey);
+                UpdateText.Text = $"درفش به‌روز شد: نسخه‌ی {running.ToString(3)}";
+                UpdateNotes.IsVisible = false;
+                UpdateButton.IsVisible = false;
+                UpdateLaterButton.Text = "بستن";
+                UpdateBanner.IsVisible = true;
+                if (reconnect)
+                    Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1.5), () => { if (!isConnected && !_connecting) OnConnectButtonClicked(this, EventArgs.Empty); });
+            }
 #endif
             var timer = Dispatcher.CreateTimer();
             timer.Interval = TimeSpan.FromHours(12);
@@ -246,6 +263,9 @@ namespace Derafsh.Client
                     UpdateButton.Text = _manualUpdate ? "دانلود" : "به‌روزرسانی";
                     ToolTipProperties.SetText(UpdateButton, _manualUpdate ? "فایل نسخه‌ی تازه از گیت‌هاب دانلود می‌شود"
                                                                          : "نسخه‌ی تازه دانلود و نصب می‌شود؛ درفش یک لحظه بسته و دوباره باز می‌شود");
+#elif ANDROID
+                    _manualUpdate = !url.EndsWith(".apk", StringComparison.OrdinalIgnoreCase) || ApkInstall.Dir == null;
+                    UpdateButton.Text = _manualUpdate ? "دانلود" : "به‌روزرسانی";
 #endif
                     UpdateText.Text = $"نسخه‌ی تازه‌ی درفش آمده: {latest.ToString(3)}";
                     string notes = ReleaseHighlights(root.TryGetProperty("body", out var body) ? body.GetString() : null);
@@ -271,14 +291,14 @@ namespace Derafsh.Client
         }
 
         private CancellationTokenSource? _updateCts;
-#if WINDOWS
+#if WINDOWS || ANDROID
         private bool _manualUpdate = true;
 #endif
 
         private async void OnUpdateDownloadClicked(object sender, EventArgs e)
         {
             if (_updateUrl == null) return;
-#if WINDOWS
+#if WINDOWS || ANDROID
             if (_updateCts != null) { _updateCts.Cancel(); return; }   // «لغو» وسط دانلود
             if (!_manualUpdate) { await UpdateInPlaceAsync(); return; }
 #endif
@@ -286,8 +306,12 @@ namespace Derafsh.Client
             catch { StatusLabel.Text = "صفحه‌ی دانلود باز نشد. از github.com/Mehinator/Derafsh/releases دانلود کنید."; }
         }
 
-#if WINDOWS
-        // ویندوز: دانلود، نصب و باز شدن دوباره (WinUI.SelfUpdate)؛ اگه وصل بودیم، درفش تازه خودش دوباره وصل می‌شه
+#if ANDROID
+        private const string InstallingKey = "update_installing", ReconnectKey = "update_reconnect";
+#endif
+#if WINDOWS || ANDROID
+        // ویندوز: دانلود، نصب و باز شدن دوباره (WinUI.SelfUpdate)؛ اگه وصل بودیم، درفش تازه خودش دوباره وصل می‌شه.
+        // اندروید: دانلود و باز کردن نصب‌کننده‌ی اندروید (ApkInstall)؛ بعد از نصب، درفش تازه اگه وصل بودیم دوباره وصل می‌شه
         private async Task UpdateInPlaceAsync()
         {
             string version = (_updateTag ?? "").TrimStart('v', 'V');
@@ -309,6 +333,18 @@ namespace Derafsh.Client
                 if (isConnected) ways.Add(() => XrayProc.SocksClient(XrayProc.OwnPort));   // از داخل اتصال: گیت‌هاب ممکنه مستقیم کند یا بسته باشه
                 ways.Add(() => new HttpClient(new HttpClientHandler { UseProxy = true }));
                 ways.Add(() => new HttpClient(new HttpClientHandler { UseProxy = false }));
+#if ANDROID
+                string apk = await Task.Run(() => UpdateDownload.FetchAsync(_updateUrl!, _updateDigest, ApkInstall.Dir!, ways, progress, cts.Token));
+                UpdateText.Text = $"نصب درفش {version}: در پنجره‌ی اندروید «نصب» را بزنید. بعد از نصب درفش را باز کنید.";
+                Preferences.Default.Set(InstallingKey, version);
+                Preferences.Default.Set(ReconnectKey, isConnected);
+                try { ApkInstall.Install(apk); }
+                catch (Exception e)
+                {
+                    DebugLog.Write("update install: " + e.Message);
+                    throw new UpdateException("نصب‌کننده‌ی اندروید باز نشد. نسخه‌ی تازه را با «دانلود» از گیت‌هاب بگیرید.");
+                }
+#else
                 string newDir = await Task.Run(() => WinUI.SelfUpdate.DownloadAsync(_updateUrl!, _updateDigest, ways, progress, cts.Token));
                 UpdateText.Text = $"نصب درفش {version}؛ برنامه یک لحظه بسته و دوباره باز می‌شود…";
                 UpdateButton.IsEnabled = false;
@@ -320,6 +356,7 @@ namespace Derafsh.Client
                 WinUI.SelfUpdate.Install(newDir, reconnect);
                 WinUI.Tray.Remove();
                 Application.Current?.Quit();
+#endif
             }
             catch (OperationCanceledException)
             {
@@ -328,8 +365,8 @@ namespace Derafsh.Client
             catch (Exception ex)
             {
                 // اگه موقع نصب نشد، اتصال قبلی بسته شده بود (Disconnect)؛ کاربر دوباره «اتصال» می‌زنه
-                UpdateText.Text = ex is WinUI.SelfUpdate.UpdateException ? ex.Message : $"به‌روزرسانی نشد: {ex.Message}";
-                if (ex is WinUI.SelfUpdate.UpdateException && ex.Message.Contains("«دانلود»")) _manualUpdate = true;
+                UpdateText.Text = ex is UpdateException ? ex.Message : $"به‌روزرسانی نشد: {ex.Message}";
+                if (ex is UpdateException && ex.Message.Contains("«دانلود»")) _manualUpdate = true;
             }
             finally
             {

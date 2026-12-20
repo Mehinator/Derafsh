@@ -32,22 +32,23 @@
 
             <!-- A place in the servers page: «🇩🇪 آلمان · ۱۲» (working servers here); the chosen one has the gold stroke -->
             <DataTemplate x:Key="LocationChip" x:DataType="models:ChipItem">
-                <Border Padding="14,0" HeightRequest="36" BackgroundColor="{StaticResource Surface}" StrokeThickness="1" StrokeShape="RoundRectangle 18"
+                <Border HeightRequest="36" BackgroundColor="{StaticResource Surface}" StrokeThickness="1" StrokeShape="RoundRectangle 18"
                         Stroke="{Binding IsSelected, Converter={StaticResource SelectedStroke}}">
                     <Grid>
-                        <Label Text="{Binding Text}" FontSize="13" VerticalOptions="Center" HorizontalOptions="Center" />
-                        <Button Style="{StaticResource OverlayButton}" Clicked="OnLocationChipClicked" CommandParameter="{Binding .}"
+                        <!-- The space is on the label, not the border: the button (and the TV remote's focus ring) covers the whole chip -->
+                        <Label Text="{Binding Text}" FontSize="13" Margin="14,0" VerticalOptions="Center" HorizontalOptions="Center" />
+                        <Button Style="{StaticResource OverlayButton}" CornerRadius="18" Clicked="OnLocationChipClicked" CommandParameter="{Binding .}"
                                 SemanticProperties.Description="{Binding Text}" />
                     </Grid>
                 </Border>
             </DataTemplate>
             <!-- Which list: same look, a stronger label -->
             <DataTemplate x:Key="ListChip" x:DataType="models:ChipItem">
-                <Border Padding="16,0" HeightRequest="36" BackgroundColor="{StaticResource SurfaceRaised}" StrokeThickness="1" StrokeShape="RoundRectangle 18"
+                <Border HeightRequest="36" BackgroundColor="{StaticResource SurfaceRaised}" StrokeThickness="1" StrokeShape="RoundRectangle 18"
                         Stroke="{Binding IsSelected, Converter={StaticResource SelectedStroke}}">
                     <Grid>
-                        <Label Text="{Binding Text}" FontFamily="{StaticResource FontStrong}" FontSize="14" VerticalOptions="Center" HorizontalOptions="Center" />
-                        <Button Style="{StaticResource OverlayButton}" Clicked="OnListChipClicked" CommandParameter="{Binding .}"
+                        <Label Text="{Binding Text}" FontFamily="{StaticResource FontStrong}" FontSize="14" Margin="16,0" VerticalOptions="Center" HorizontalOptions="Center" />
+                        <Button Style="{StaticResource OverlayButton}" CornerRadius="18" Clicked="OnListChipClicked" CommandParameter="{Binding .}"
                                 SemanticProperties.Description="{Binding Text}" />
                     </Grid>
                 </Border>
@@ -234,7 +235,7 @@
                                            LineBreakMode="WordWrap" MaxLines="2" />
                                 </Grid>
                                 <Button x:Name="AutoServerButton" Text="برگشت به سرور خودکار" Style="{StaticResource LinkButton}" TextColor="{StaticResource Iris}"
-                                        Clicked="OnAutoServerClicked" IsVisible="False" HorizontalOptions="Start" Padding="0" Margin="0,2,0,0"
+                                        Clicked="OnAutoServerClicked" IsVisible="False" HorizontalOptions="Start" Padding="8,0" Margin="-8,2,-8,0"
                                         ToolTipProperties.Text="درفش خودش سریع‌ترین سرور سالم را انتخاب می‌کند" />
                             </VerticalStackLayout>
                             <Button x:Name="DetailsButton" Grid.Column="2" Text="جزئیات" IsVisible="False"
@@ -324,13 +325,14 @@
             <VerticalStackLayout Padding="16,4,16,16" Spacing="8" MaximumWidthRequest="600">
                 <Label Text="تنظیمات" Style="{StaticResource PageTitle}" Padding="2,6,2,0" />
 
-                <!-- One option per row; tapping its words flips the switch too -->
+                <!-- One option per row; tapping its words flips the switch too. The card gives 6 of its 16 side space, each row the other 10:
+                     the TV remote focus ring (words or whole row) then has room and is not cut at the row edge. -->
                 <Label Text="اتصال" Style="{StaticResource SectionLabel}" Margin="4,8,4,0" />
-                <Border Style="{StaticResource Card}" Padding="16,0">
+                <Border Style="{StaticResource Card}" Padding="6,0">
                     <VerticalStackLayout Spacing="0">
                         <!-- Windows tunnel mode (WinUI.Tunnel): every program through the VPN, not only those that read the Windows proxy -->
                         <VerticalStackLayout x:Name="TunnelRow" Spacing="0" IsVisible="False">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
                             <VerticalStackLayout Style="{StaticResource RowText}">
                                 <VerticalStackLayout.GestureRecognizers><TapGestureRecognizer Tapped="OnTunnelLabelTapped" /></VerticalStackLayout.GestureRecognizers>
                                 <Label Text="حالت تونل (آزمایشی)" Style="{StaticResource RowTitle}" />
@@ -340,7 +342,7 @@
                         </Grid>
                         <BoxView Style="{StaticResource RowDivider}" />
                         </VerticalStackLayout>
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
                             <VerticalStackLayout Style="{StaticResource RowText}">
                                 <VerticalStackLayout.GestureRecognizers><TapGestureRecognizer Tapped="OnIranDirectLabelTapped" /></VerticalStackLayout.GestureRecognizers>
                                 <Label x:Name="IranDirectLabel" Text="برنامه‌ها و سایت‌های ایرانی بدون VPN" Style="{StaticResource RowTitle}" />
@@ -351,18 +353,18 @@
                         <!-- Android: which apps use the VPN, on a page of its own -->
                         <VerticalStackLayout x:Name="ChooseAppsRow" Spacing="0" IsVisible="False">
                         <BoxView Style="{StaticResource RowDivider}" />
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
                             <VerticalStackLayout Style="{StaticResource RowText}" InputTransparent="True">
                                 <Label Text="انتخاب برنامه‌ها" Style="{StaticResource RowTitle}" />
                                 <Label Text="خودتان انتخاب کنید کدام برنامه‌ها از VPN بروند" Style="{StaticResource RowHint}" />
                             </VerticalStackLayout>
                             <Path Grid.Column="1" Data="M15,5 L8,12 L15,19" Style="{StaticResource RowChevron}" />
-                            <Button Grid.ColumnSpan="2" Style="{StaticResource OverlayButton}" Clicked="OnOpenAppsClicked"
+                            <Button Grid.ColumnSpan="2" Margin="-10,0" Style="{StaticResource OverlayButton}" Clicked="OnOpenAppsClicked"
                                     SemanticProperties.Description="انتخاب برنامه‌ها" ToolTipProperties.Text="خودتان انتخاب کنید کدام برنامه‌ها بدون VPN کار کنند" />
                         </Grid>
                         </VerticalStackLayout>
                         <BoxView Style="{StaticResource RowDivider}" />
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
                             <VerticalStackLayout Style="{StaticResource RowText}">
                                 <VerticalStackLayout.GestureRecognizers><TapGestureRecognizer Tapped="OnGeminiLabelTapped" /></VerticalStackLayout.GestureRecognizers>
                                 <Label Text="فقط سرورهایی که Gemini را باز می‌کنند" Style="{StaticResource RowTitle}" />
@@ -371,7 +373,7 @@
                             <Switch Grid.Column="1" Style="{StaticResource RowSwitch}" x:Name="GeminiCheck" Toggled="OnGeminiOptionChanged" SemanticProperties.Description="فقط سرورهایی که Gemini، هوش مصنوعی گوگل، را باز می‌کنند" />
                         </Grid>
                         <BoxView Style="{StaticResource RowDivider}" />
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
                             <VerticalStackLayout Style="{StaticResource RowText}">
                                 <VerticalStackLayout.GestureRecognizers><TapGestureRecognizer Tapped="OnFragmentLabelTapped" /></VerticalStackLayout.GestureRecognizers>
                                 <Label Text="تکه‌تکه کردن TLS" Style="{StaticResource RowTitle}" />
@@ -442,9 +444,9 @@
                 </Border>
 
                 <Label Text="لیست بهتر" Style="{StaticResource SectionLabel}" Margin="4,8,4,0" />
-                <Border Style="{StaticResource Card}" Padding="16,0">
+                <Border Style="{StaticResource Card}" Padding="6,0">
                     <VerticalStackLayout Spacing="0">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
                             <VerticalStackLayout Style="{StaticResource RowText}">
                                 <VerticalStackLayout.GestureRecognizers><TapGestureRecognizer Tapped="OnReportsLabelTapped" /></VerticalStackLayout.GestureRecognizers>
                                 <Label Text="علامت‌گذاری کانفیگ‌های سالم" Style="{StaticResource RowTitle}" />
@@ -456,55 +458,55 @@
                 </Border>
 
                 <Label Text="درفش" Style="{StaticResource SectionLabel}" Margin="4,8,4,0" />
-                <Border Style="{StaticResource Card}" Padding="16,0">
+                <Border Style="{StaticResource Card}" Padding="6,0">
                     <VerticalStackLayout Spacing="0">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
                             <VerticalStackLayout Style="{StaticResource RowText}" InputTransparent="True">
                                 <Label Text="لینک اشتراک و QR" Style="{StaticResource RowTitle}" />
                                 <Label Text="برای آیفون و برنامه‌های دیگر: Hiddify، V2Box، Streisand، v2rayNG" Style="{StaticResource RowHint}" />
                             </VerticalStackLayout>
                             <Path Grid.Column="1" Data="M15,5 L8,12 L15,19" Style="{StaticResource RowChevron}" />
-                            <Button Grid.ColumnSpan="2" Style="{StaticResource OverlayButton}" Clicked="OnShareSubscriptionClicked"
+                            <Button Grid.ColumnSpan="2" Margin="-10,0" Style="{StaticResource OverlayButton}" Clicked="OnShareSubscriptionClicked"
                                     SemanticProperties.Description="لینک اشتراک و QR" ToolTipProperties.Text="لینک و QR اشتراک درفش؛ لیست هر ۲ ساعت خودکار تازه می‌شود" />
                         </Grid>
                         <BoxView Style="{StaticResource RowDivider}" />
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
                             <VerticalStackLayout Style="{StaticResource RowText}" InputTransparent="True">
                                 <Label Text="کانال تلگرام درفش" Style="{StaticResource RowTitle}" />
                                 <Label Text="@DERAFSHVPN · خبر نسخه‌های تازه" Style="{StaticResource RowHint}" />
                             </VerticalStackLayout>
                             <Path Grid.Column="1" Data="M15,5 L8,12 L15,19" Style="{StaticResource RowChevron}" />
-                            <Button Grid.ColumnSpan="2" Style="{StaticResource OverlayButton}" Clicked="OnOpenTelegramClicked"
+                            <Button Grid.ColumnSpan="2" Margin="-10,0" Style="{StaticResource OverlayButton}" Clicked="OnOpenTelegramClicked"
                                     SemanticProperties.Description="کانال تلگرام درفش" ToolTipProperties.Text="t.me/DERAFSHVPN را باز می‌کند" />
                         </Grid>
                         <BoxView Style="{StaticResource RowDivider}" />
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
                             <VerticalStackLayout Style="{StaticResource RowText}" InputTransparent="True">
                                 <Label Text="گزارش مشکل" Style="{StaticResource RowTitle}" />
                                 <Label Text="اطلاعات لازم کپی می‌شود و ربات درفش باز می‌شود؛ بچسبانید و مشکل را بنویسید" Style="{StaticResource RowHint}" />
                             </VerticalStackLayout>
                             <Path Grid.Column="1" Data="M15,5 L8,12 L15,19" Style="{StaticResource RowChevron}" />
-                            <Button Grid.ColumnSpan="2" Style="{StaticResource OverlayButton}" Clicked="OnReportProblemClicked"
+                            <Button Grid.ColumnSpan="2" Margin="-10,0" Style="{StaticResource OverlayButton}" Clicked="OnReportProblemClicked"
                                     SemanticProperties.Description="گزارش مشکل" ToolTipProperties.Text="نسخه، اینترنت و نتیجه‌ی تست‌ها را کپی می‌کند و ربات تلگرام درفش را باز می‌کند" />
                         </Grid>
                         <BoxView Style="{StaticResource RowDivider}" />
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
                             <VerticalStackLayout Style="{StaticResource RowText}" InputTransparent="True">
                                 <Label Text="معرفی کانال کانفیگ" Style="{StaticResource RowTitle}" />
                                 <Label Text="کانالی می‌شناسید که کانفیگ رایگان می‌گذارد؟ اگر سالم باشد به درفش اضافه می‌شود" Style="{StaticResource RowHint}" />
                             </VerticalStackLayout>
                             <Path Grid.Column="1" Data="M15,5 L8,12 L15,19" Style="{StaticResource RowChevron}" />
-                            <Button Grid.ColumnSpan="2" Style="{StaticResource OverlayButton}" Clicked="OnSuggestChannelClicked"
+                            <Button Grid.ColumnSpan="2" Margin="-10,0" Style="{StaticResource OverlayButton}" Clicked="OnSuggestChannelClicked"
                                     SemanticProperties.Description="معرفی کانال کانفیگ" ToolTipProperties.Text="ربات تلگرام درفش را برای فرستادن لینک کانال باز می‌کند" />
                         </Grid>
                         <BoxView Style="{StaticResource RowDivider}" />
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
                             <VerticalStackLayout Style="{StaticResource RowText}" InputTransparent="True">
                                 <Label Text="درفش در گیت‌هاب" Style="{StaticResource RowTitle}" />
                                 <Label Text="کد برنامه و همه‌ی نسخه‌ها؛ با ستاره دادن کمک کنید بقیه هم پیدایش کنند" Style="{StaticResource RowHint}" />
                             </VerticalStackLayout>
                             <Path Grid.Column="1" Data="M15,5 L8,12 L15,19" Style="{StaticResource RowChevron}" />
-                            <Button Grid.ColumnSpan="2" Style="{StaticResource OverlayButton}" Clicked="OnOpenGitHubClicked"
+                            <Button Grid.ColumnSpan="2" Margin="-10,0" Style="{StaticResource OverlayButton}" Clicked="OnOpenGitHubClicked"
                                     SemanticProperties.Description="درفش در گیت‌هاب" ToolTipProperties.Text="github.com/Mehinator/Derafsh را باز می‌کند" />
                         </Grid>
                     </VerticalStackLayout>

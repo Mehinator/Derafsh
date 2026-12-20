@@ -68,7 +68,9 @@
     <Style x:Key="RowText" TargetType="VerticalStackLayout">
         <Setter Property="Spacing" Value="2" />
         <Setter Property="VerticalOptions" Value="Center" />
-        <Setter Property="Margin" Value="0,12" />
+        <!-- Same place as Margin 0,12; the padding gives the TV remote's focus ring room around the words -->
+        <Setter Property="Padding" Value="10,8" />
+        <Setter Property="Margin" Value="-10,4" />
     </Style>
     <Style x:Key="RowTitle" TargetType="Label">
         <Setter Property="TextColor" Value="{StaticResource TextPrimary}" />
@@ -85,6 +87,7 @@
     <Style x:Key="RowDivider" TargetType="BoxView">
         <Setter Property="HeightRequest" Value="1" />
         <Setter Property="Color" Value="{StaticResource Hairline}" />
+        <Setter Property="Margin" Value="10,0" />   <!-- the rows' own side space (the card keeps 6 of its 16) -->
     </Style>
     <Style x:Key="RowSwitch" TargetType="Switch">
         <Setter Property="OnColor" Value="{StaticResource Iris}" />

@@ -203,6 +203,40 @@ namespace Derafsh.Client
             var pad = new Thickness(bars.Left / d, bars.Top / d, bars.Right / d, bars.Bottom / d);
             if (RootGrid.Padding != pad) RootGrid.Padding = pad;
         }
+
+        // ریموت تلویزیون (و کیبورد): Shell صفحه را داخل یک ViewPager2 تمام‌صفحه می‌گذارد که خودش فوکوس می‌گیرد.
+        // چون کل صفحه را می‌پوشاند، هیچ دکمه‌ای «زیر» یا «کنار» آن نیست و فوکوس هیچ‌وقت به دکمه‌ها نمی‌رسید
+        // (تلویزیون سونی، ۱.۱۶: برنامه باز می‌شد ولی هیچ گزینه‌ای انتخاب نمی‌شد). قاب‌های دور صفحه دیگر فوکوس نمی‌گیرند.
+        private void FreeRemoteFocus()
+        {
+            for (var p = (Handler?.PlatformView as Android.Views.View)?.Parent; p is Android.Views.ViewGroup g; p = g.Parent)
+            {
+                if (!g.Focusable) continue;
+                g.DescendantFocusability = Android.Views.DescendantFocusability.AfterDescendants;
+                g.FocusableInTouchMode = false;
+                g.Focusable = false;
+            }
+            // فهرست سرورها: ListView اندروید خودش فوکوس نمی‌گرفت و دکمه‌ی «⋯» ردیف‌ها هم بسته است (ConditionalFocusLayout)،
+            // پس ریموت از روی کل فهرست می‌پرید. حالا ردیف‌به‌ردیف جلو می‌رود، دور ردیف حلقه است و OK همان زدن روی ردیف است.
+            if (FindChild<Android.Widget.ListView>(ServerListView.Handler?.PlatformView as Android.Views.View) is { Focusable: false } list)
+            {
+                list.Focusable = true;
+                list.Selector = MauiProgram.FocusRing(list, 16, insetDp: 4);
+                list.SetDrawSelectorOnTop(true);
+            }
+            // دایره‌ی اتصال خودش بنفش است؛ حلقه‌ی بنفش رویش دیده نمی‌شد، پس سفید و پهن‌تر
+            if (ConnectButton.Handler?.PlatformView is Android.Views.View connect)
+                connect.Foreground = MauiProgram.FocusRing(connect, ConnectButton.CornerRadius, color: "#FAF8FF", widthDp: 3);
+        }
+
+        private static T? FindChild<T>(Android.Views.View? v) where T : Android.Views.View
+        {
+            if (v is T found) return found;
+            if (v is Android.Views.ViewGroup g)
+                for (int i = 0; i < g.ChildCount; i++)
+                    if (FindChild<T>(g.GetChildAt(i)) is { } child) return child;
+            return null;
+        }
 #endif
 
         private void OnOpenServersClicked(object sender, EventArgs e) => OpenServers(online: false);
@@ -1263,7 +1297,8 @@ namespace Derafsh.Client
             SyncVpnState();
             // اندازه‌ی نوارهای سیستم گاهی بعد از اولین چیدمان آماده می‌شه
             ApplySystemBarInsets();
-            Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(400), ApplySystemBarInsets);
+            FreeRemoteFocus();
+            Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(400), () => { ApplySystemBarInsets(); FreeRemoteFocus(); });
         }
 #endif
 

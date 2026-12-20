@@ -5,6 +5,18 @@
    "fails": 0,
    "name": "persianvpnhub",
    "ok_at_check": 12
+  },
+  "v2raybaaz": {
+   "added": "2026-12-20",
+   "fails": 0,
+   "name": "V2rayBaaz",
+   "ok_at_check": 71
+  },
+  "v2rayngvpn": {
+   "added": "2026-12-20",
+   "fails": 0,
+   "name": "v2rayngvpn",
+   "ok_at_check": 41
   }
  },
  "offset": 0,
@@ -17,9 +29,21 @@
    "removed": true,
    "tested": 0
   },
+  "free_vpn9": {
+   "at": 1797725613,
+   "name": "free_vpn9",
+   "ok": 1,
+   "tested": 1
+  },
   "habib": {
    "at": 1797524318,
    "name": "habib",
+   "ok": 0,
+   "tested": 0
+  },
+  "v2ryng01": {
+   "at": 1797725612,
+   "name": "v2ryNG01",
    "ok": 0,
    "tested": 0
   }

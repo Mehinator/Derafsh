@@ -300,6 +300,18 @@ namespace Derafsh.Client
         private async void OnOpenTelegramClicked(object sender, EventArgs e) => await OpenLinkAsync(TelegramUrl);
         private async void OnOpenGitHubClicked(object sender, EventArgs e) => await OpenLinkAsync(GitHubUrl);
 
+        // حمایت مالی: آدرس کیف پول TON (خود TON یا تتر روی شبکه‌ی TON؛ کاربرهای ایران با صرافی‌های داخلی می‌تونن بفرستن). آدرس کپی
+        // می‌شه؛ روی اندروید اگه کیف پولی مثل Tonkeeper نصبه، صفحه‌ی فرستادنش با همین آدرس باز می‌شه
+        private const string DonateTon = "UQAeVNpcO6P1fj9H7strVfPWSnOg7_Bmmuk8dFl9p_BDbBLH";
+        private async void OnDonateClicked(object sender, EventArgs e)
+        {
+            await Clipboard.Default.SetTextAsync(DonateTon);
+            DonateHint.Text = $"آدرس کپی شد ({DonateTon[..6]}…{DonateTon[^6..]}). فقط TON یا تتر روی شبکه‌ی TON بفرستید؛ شبکه‌ی دیگر (مثل ترون) گم می‌شود. ممنون از همراهی‌تان";
+#if ANDROID
+            try { await Launcher.OpenAsync($"ton://transfer/{DonateTon}"); } catch { }   // کیف پولی نصب نیست: همون کپی
+#endif
+        }
+
         // ربات درفش (bot/worker.js): ?start=channel مستقیم «معرفی کانال»، ?start=report مستقیم «گزارش مشکل»
         private async void OnSuggestChannelClicked(object sender, EventArgs e) => await OpenLinkAsync(BotUrl + "?start=channel");
 

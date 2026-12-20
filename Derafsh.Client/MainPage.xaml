@@ -509,6 +509,17 @@
                             <Button Grid.ColumnSpan="2" Margin="-10,0" Style="{StaticResource OverlayButton}" Clicked="OnOpenGitHubClicked"
                                     SemanticProperties.Description="درفش در گیت‌هاب" ToolTipProperties.Text="github.com/Mehinator/Derafsh را باز می‌کند" />
                         </Grid>
+                        <BoxView Style="{StaticResource RowDivider}" />
+                        <!-- Donations: a TON wallet (TON, or USDT on the TON network); the only way people in Iran can actually send -->
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
+                            <VerticalStackLayout Style="{StaticResource RowText}" InputTransparent="True">
+                                <Label Text="حمایت مالی از درفش" Style="{StaticResource RowTitle}" />
+                                <Label x:Name="DonateHint" Text="درفش رایگان می‌ماند. اگر خواستید، با TON یا تتر روی شبکه‌ی TON کمک کنید؛ آدرس کیف پول کپی می‌شود" Style="{StaticResource RowHint}" />
+                            </VerticalStackLayout>
+                            <Path Grid.Column="1" Data="M15,5 L8,12 L15,19" Style="{StaticResource RowChevron}" />
+                            <Button Grid.ColumnSpan="2" Margin="-10,0" Style="{StaticResource OverlayButton}" Clicked="OnDonateClicked"
+                                    SemanticProperties.Description="حمایت مالی از درفش" ToolTipProperties.Text="آدرس کیف پول TON درفش را کپی می‌کند" />
+                        </Grid>
                     </VerticalStackLayout>
                 </Border>
                 <Label x:Name="VersionLabel" Style="{StaticResource BrandLatinLabel}" HorizontalOptions="Center" Margin="0,8,0,0" />

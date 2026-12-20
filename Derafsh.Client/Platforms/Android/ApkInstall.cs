@@ -28,7 +28,11 @@ namespace Derafsh.Client
             var uri = Build.VERSION.SdkInt >= BuildVersionCodes.N
                 ? AndroidX.Core.Content.FileProvider.GetUriForFile(ctx, ctx.PackageName + ".fileProvider", file)
                 : Android.Net.Uri.FromFile(file);
-            var intent = new Intent(Intent.ActionView);
+            // INSTALL_PACKAGE، نه VIEW: VIEW رو خیلی برنامه‌ها جواب می‌دن (روی یه گوشی سامسونگ ۸ تا: App Cloner، فایل‌منیجر…) و
+            // اندروید اول «باز کردن با…» نشون می‌ده؛ INSTALL_PACKAGE فقط نصب‌کننده‌ی خود اندروید. از اندروید ۱۰ «منسوخ» شده ولی کار می‌کنه
+#pragma warning disable CS0618, CA1422
+            var intent = new Intent(Intent.ActionInstallPackage);
+#pragma warning restore CS0618, CA1422
             intent.SetDataAndType(uri, "application/vnd.android.package-archive");
             intent.AddFlags(ActivityFlags.GrantReadUriPermission);
             if (Platform.CurrentActivity is { } activity) activity.StartActivity(intent);

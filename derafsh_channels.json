@@ -6,6 +6,12 @@
    "name": "persianvpnhub",
    "ok_at_check": 12
   },
+  "v2ray_dalghak": {
+   "added": "2026-12-21",
+   "fails": 0,
+   "name": "v2ray_Dalghak",
+   "ok_at_check": 200
+  },
   "v2raybaaz": {
    "added": "2026-12-20",
    "fails": 0,

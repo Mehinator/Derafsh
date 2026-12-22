@@ -21,6 +21,8 @@ const MENU = {
   resize_keyboard: true,
   is_persistent: true,
 };
+// خط اول متنی که خود برنامه برای «گزارش مشکل» می‌سازد (MainPage.xaml.cs، ReportText): هر پیامی با این خط گزارش است، در هر حالتی
+const APP_INFO = "— اطلاعات برنامه —", VERSION = /[\d۰-۹]+[.٫][\d۰-۹]+/;
 const RECHECK_DAYS = 7, MAX_PENDING = 50, MAX_PER_PERSON = 3, MAX_REPORTS_PER_DAY = 10, REPORT_WINDOW = 15 * 60;
 
 const TEXT = {
@@ -40,6 +42,7 @@ const TEXT = {
     "• چه اتفاقی افتاد و از کی\n\n" +
     "اسکرین‌شات هم می‌توانید بفرستید.",
   reportThanks: "ممنون! گزارش‌تان رسید و بررسی می‌شود. اگر چیز دیگری هم هست (مثلاً اسکرین‌شات)، همین الان بفرستید.",
+  reportNoInfo: "\n\nبرای بررسی، نسخه‌ی درفش و اینترنت‌تان (مثلاً همراه اول) را هم بنویسید، یا از داخل برنامه «گزارش مشکل» را بزنید تا خودش آماده کند.",
   reportLimit: "امروز گزارش زیادی فرستاده‌اید؛ فردا دوباره امتحان کنید.",
   download:
     "آخرین نسخه‌ی درفش (ویندوز ۱۰ و ۱۱، اندروید ۶ به بالا):\n" +
@@ -101,10 +104,10 @@ export class BotStore extends DurableObject {
     const day = new Date().toISOString().slice(0, 10);
     const u = this.user(chat);
     const n = u.day === day ? u.reports + 1 : 1;
-    if (n > MAX_REPORTS_PER_DAY) return false;
+    if (n > MAX_REPORTS_PER_DAY) return 0;
     this.sql.exec(`INSERT INTO users (chat, mode, mode_at, day, reports) VALUES (?, NULL, 0, ?, ?)
                    ON CONFLICT(chat) DO UPDATE SET day = excluded.day, reports = excluded.reports`, chat, day, n);
-    return true;
+    return n;   // گزارش چندم امروز؛ ۰ یعنی بیشتر از حد
   }
   // "queued" | "again" (همین آدم قبلاً فرستاده) | "full"
   addPending(key, name, chat) {
@@ -165,7 +168,8 @@ async function onMessage(env, store, msg) {
   if (text === BUTTONS.help || text === "/help") return send(env, chat, TEXT.help);
 
   const user = await store.user(chat);
-  const inReport = user.mode === "report" && now - user.mode_at < REPORT_WINDOW;
+  const fromApp = text.includes(APP_INFO);
+  const inReport = fromApp || (user.mode === "report" && now - user.mode_at < REPORT_WINDOW);
   const names = [...new Set([...text.matchAll(CHANNEL_NAME)].map((m) => m[1]))];
 
   // لینک کانال (مگه وسط گزارش باشه)
@@ -191,19 +195,21 @@ async function onMessage(env, store, msg) {
     await store.setMode(chat, null);
     return send(env, chat, lines.join("\n\n"));
   }
-  if (user.mode === "channel" && now - user.mode_at < REPORT_WINDOW)
+  if (!inReport && user.mode === "channel" && now - user.mode_at < REPORT_WINDOW)
     return send(env, chat, "لینک کانال پیدا نشد. لینک را به شکل t.me/name یا ‎@name بفرستید.");
 
   // گزارش: بعد از دکمه‌ی «گزارش مشکل» (تا ۱۵ دقیقه، که اسکرین‌شات‌های بعدی هم برسه)
   if (inReport) {
     if (!admin) return send(env, chat, "فعلاً گزارش دریافت نمی‌شود؛ در کانال t.me/DerafshVpn خبر بدهید.");
-    if (!(await store.countReport(chat))) return send(env, chat, TEXT.reportLimit);
+    const count = await store.countReport(chat);
+    if (!count) return send(env, chat, TEXT.reportLimit);
     const who = [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ") + (msg.from?.username ? ` (@${msg.from.username})` : "");
     const header = `#u${chat} گزارش از ${who || "کاربر"}`;
     if (msg.text) await tg(env, "sendMessage", { chat_id: Number(admin), text: `${header}\n\n${msg.text}`, disable_web_page_preview: true });
     else await tg(env, "copyMessage", { chat_id: Number(admin), from_chat_id: chat, message_id: msg.message_id, caption: `${header}\n\n${msg.caption || ""}`.trim() });
     await store.setMode(chat, "report");   // پنجره‌ی ۱۵ دقیقه از آخرین پیام
-    return send(env, chat, TEXT.reportThanks);
+    // اولین پیام امروز، بدون نسخه: یک بار پرسیده می‌شود
+    return send(env, chat, TEXT.reportThanks + (count === 1 && !fromApp && !VERSION.test(text) ? TEXT.reportNoInfo : ""));
   }
   return send(env, chat, TEXT.menu);
 }

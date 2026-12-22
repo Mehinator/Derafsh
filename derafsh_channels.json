@@ -1,5 +1,11 @@
 {
  "accepted": {
+  "freakconfig": {
+   "added": "2026-12-22",
+   "fails": 0,
+   "name": "FreakConfig",
+   "ok_at_check": 28
+  },
   "persianvpnhub": {
    "added": "2026-12-08",
    "fails": 0,

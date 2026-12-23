@@ -125,6 +125,18 @@
    "ok": 0,
    "tested": 0
   },
+  "vless": {
+   "at": 1798065961,
+   "name": "vless",
+   "ok": 0,
+   "tested": 0
+  },
+  "vmess": {
+   "at": 1798065961,
+   "name": "vmess",
+   "ok": 0,
+   "tested": 0
+  },
   "vpncenter5": {
    "at": 1798051730,
    "name": "Vpncenter5",

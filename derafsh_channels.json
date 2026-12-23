@@ -18,6 +18,12 @@
    "name": "persianvpnhub",
    "ok_at_check": 12
   },
+  "taziyanteam": {
+   "added": "2026-12-23",
+   "fails": 0,
+   "name": "taziyanteam",
+   "ok_at_check": 16
+  },
   "v2ray_dalghak": {
    "added": "2026-12-21",
    "fails": 0,
@@ -51,6 +57,12 @@
    "name": "ConfigsHUB",
    "ok": 0,
    "removed": true,
+   "tested": 0
+  },
+  "farsroid_club": {
+   "at": 1798051730,
+   "name": "Farsroid_Club",
+   "ok": 0,
    "tested": 0
   },
   "free_vpn9": {
@@ -110,6 +122,12 @@
   "v2ryng01": {
    "at": 1797725612,
    "name": "v2ryNG01",
+   "ok": 0,
+   "tested": 0
+  },
+  "vpncenter5": {
+   "at": 1798051730,
+   "name": "Vpncenter5",
    "ok": 0,
    "tested": 0
   }

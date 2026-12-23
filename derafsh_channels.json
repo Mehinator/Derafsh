@@ -1,5 +1,11 @@
 {
  "accepted": {
+  "fastkanfig": {
+   "added": "2026-12-23",
+   "fails": 0,
+   "name": "fastkanfig",
+   "ok_at_check": 345
+  },
   "freakconfig": {
    "added": "2026-12-22",
    "fails": 0,
@@ -34,6 +40,12 @@
  "offset": 0,
  "pending": {},
  "rejected": {
+  "broz_time": {
+   "at": 1798015761,
+   "name": "Broz_time",
+   "ok": 0,
+   "tested": 0
+  },
   "configshub": {
    "at": 1797495469,
    "name": "ConfigsHUB",
@@ -82,6 +94,12 @@
    "name": "Raydikalx",
    "ok": 0,
    "tested": 16
+  },
+  "shadowproxy66": {
+   "at": 1798015760,
+   "name": "ShadowProxy66",
+   "ok": 0,
+   "tested": 0
   },
   "v2adikal": {
    "at": 1797776072,

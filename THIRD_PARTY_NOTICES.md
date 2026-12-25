@@ -2,7 +2,7 @@
 
 ## Xray-core
 
-Xray-core (v26.12.22 on Android, v26.10.22 on Windows) from the **patterniha fork** (https://github.com/patterniha/Xray-core), the same core PattN ships:
+Xray-core (v26.12.22) from the **patterniha fork** (https://github.com/patterniha/Xray-core), the same core PattN ships:
 it keeps unencrypted VLESS/Trojan connections to public addresses working and adds the `dialMode` sockopt.
 The build downloads it and checks its SHA-256:
 

@@ -6,7 +6,6 @@ namespace Derafsh.Client
     // اسم سایت (SNI) هم مجاز. پس کانفیگ‌های TLS پشت کلودفلر از یکی از این IPها می‌رن و موتور (Xray ۲۶٫۱۲٫۲۲ به بعد، dialMode)
     // قبل از دست‌دادن واقعی، یه دست‌دادن طعمه با اسم DecoyName می‌فرسته که به سرور نمی‌رسه.
     // تست روی گوشی (۲۴ دسامبر ۲۰۲۶، همراه اول 4G، دانلود ۶۰۰ کیلوبایت): بدون طعمه ۰ از ۱۸ کامل شد، با این ۱۷ از ۱۸ (۲ تا ۵ ثانیه).
-    // فقط اندروید: موتور ویندوز هنوز نسخه‌ی قبلیه و dialMode طعمه رو نمی‌شناسه.
     public static class OpenRoute
     {
         public const string DecoyName = "cdnjs.cloudflare.com";
@@ -17,12 +16,7 @@ namespace Derafsh.Client
         private static Task<string?>? s_pick;
         private static DateTime s_until;
 
-        public static bool Needed =>
-#if ANDROID
-            NetworkHistory.NetworkKey == HamrahAval;
-#else
-            false;
-#endif
+        public static bool Needed => NetworkHistory.NetworkKey == HamrahAval;
 
         // اولین IPای که الان جواب می‌ده؛ null یعنی هیچ‌کدوم، و کانفیگ‌ها از آدرس خودشون می‌رن. نتیجه ده دقیقه می‌مونه
         // (اگه هیچ‌کدوم جواب نداد، ده ثانیه: موقع رفتن از وای‌فای به موبایل، اینترنت هنوز جا نیفتاده) و همه‌ی تست‌های همزمان منتظر همون یه بررسی می‌مونن.

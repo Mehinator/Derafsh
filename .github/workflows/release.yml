@@ -10,12 +10,20 @@ on:
       tag:
         description: "Release tag, e.g. v1.3.0 (the release must already exist, draft is fine)"
         required: true
+      source:
+        description: "Commit or branch to build, when it isn't the tag itself (e.g. main, to replace a file of that release)"
+        required: false
+      windows_only:
+        description: "Build and replace only the Windows zip"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
+  SOURCE: ${{ inputs.source || inputs.tag || github.ref_name }}
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
 
 jobs:
@@ -25,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.SOURCE }}
 
       - uses: actions/setup-dotnet@v5
         with:
@@ -68,6 +76,7 @@ jobs:
   # native library is rebuilt here from the same pinned source for API 21 with FORTIFY off. The Android jobs repack the
   # AAR with it (-p:HevNativeDir); the AAR's Java classes stay as released.
   hev:
+    if: ${{ !inputs.windows_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -124,7 +133,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.SOURCE }}
 
       - uses: actions/setup-dotnet@v5
         with:

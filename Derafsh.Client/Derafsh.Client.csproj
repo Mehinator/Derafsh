@@ -140,8 +140,8 @@
 	<!-- Windows engine: Xray-core (patterniha fork, see the Android note) in Core/.
 	     Not stored in git; downloaded and SHA-256 checked when missing or when Core/xray.version doesn't match. -->
 	<PropertyGroup>
-		<XrayWindowsVersion>v26.10.22</XrayWindowsVersion>
-		<XrayWindowsSha256>750d2fd6a70c569c4fd64f2769d1a4b7c278184e0f10c49fa7965cd0a69c0398</XrayWindowsSha256>
+		<XrayWindowsVersion>v26.12.22</XrayWindowsVersion>
+		<XrayWindowsSha256>e617de4ecf7710c641fed0e403cf32585ffc40e7e701dc863a5694a92262f0e7</XrayWindowsSha256>
 		<XrayCoreDir>$(MSBuildProjectDirectory)\Core</XrayCoreDir>
 	</PropertyGroup>
 	<Target Name="FetchWindowsEngine" BeforeTargets="PrepareForBuild" Condition="'$(TargetFramework)'=='net10.0-windows10.0.19041.0'">

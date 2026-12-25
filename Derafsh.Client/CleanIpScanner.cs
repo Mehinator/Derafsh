@@ -82,7 +82,7 @@ namespace Derafsh.Client
         }
 
         // اتصال TCP و دست‌دادن TLS با اسم یه سایت کلودفلر؛ میلی‌ثانیه، یا ۰ اگه نشد (۲٫۵ ثانیه)
-        private static async Task<int> HandshakeAsync(IPAddress ip, CancellationToken token)
+        internal static async Task<int> HandshakeAsync(IPAddress ip, CancellationToken token)
         {
             try
             {

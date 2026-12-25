@@ -97,10 +97,13 @@ namespace Derafsh.Client
                 SendReportsSoon();
             }
 #endif
+            _ = HideOpeningAsync();
             StartUpdateChecks();
             Connectivity.Current.ConnectivityChanged += OnConnectivityChanged;
             MainThread.BeginInvokeOnMainThread(async () =>
             {
+                MoveOldSubscriptions();
+                RefreshListPicker();
                 LoadConfigs();
 #if ANDROID
                 // VPN از قبل روشنه با سروری که کاربر خودش انتخاب کرده بود: صفحه هم همون رو نشون بده (با «خودکار» برای برگشتن)
@@ -109,7 +112,7 @@ namespace Derafsh.Client
                     string? pinned = DerafshVpnService.CurrentLink;
                     _currentServer = pinned == null ? null : AllServers.FirstOrDefault(x => x.Config == pinned) ?? NewServer(pinned);
                     if (_currentServer == null) { _autoServer = true; ConnectionGuard.Pinned = false; }
-                    else foreach (var x in AllServers) x.IsSelected = x.Config == pinned;
+                    else MarkRows(pinned);
                     UpdateHome();
                 }
 #endif
@@ -121,6 +124,30 @@ namespace Derafsh.Client
             });
         }
 
+        // ---------- صفحه‌ی شروع ----------
+        // یک جمله به یاد جان‌باختگان، روی صفحه‌ای که همون موقع پشتش داره کارش رو می‌کنه؛ با یک لمس زودتر می‌ره.
+        private readonly TaskCompletionSource _openingTapped = new();
+        private void OnOpeningTapped(object? sender, TappedEventArgs e) => _openingTapped.TrySetResult();
+
+        private async Task HideOpeningAsync()
+        {
+            // از وقتی که صفحه واقعاً دیده می‌شه، نه از وقت ساخته شدنش؛ وگرنه روی گوشی کند جمله خونده نمی‌شه
+            if (!OpeningView.IsLoaded)
+            {
+                var shown = new TaskCompletionSource();
+                OpeningView.Loaded += (_, _) => shown.TrySetResult();
+                await Task.WhenAny(shown.Task, Task.Delay(5000));
+            }
+            // لوگو از صفحه‌ی شروع خود اندروید سر جاشه؛ جمله آروم زیرش میاد، بعد هر دو توی تاریکی محو می‌شن و
+            // برنامه از همون تاریکی پیدا می‌شه (نه همه با هم، وگرنه لوگو روی دکمه‌ی اتصال می‌افته).
+            // Delayها: اگه وسطش برنامه بره پشت، محو شدن می‌تونه نیمه‌کاره بمونه
+            _ = OpeningText.FadeToAsync(1, 600, Easing.SinInOut);
+            await Task.WhenAny(_openingTapped.Task, Task.Delay(1500));
+            await Task.WhenAny(OpeningContent.FadeToAsync(0, 800, Easing.SinInOut), Task.Delay(1500));
+            await Task.WhenAny(OpeningView.FadeToAsync(0, 500, Easing.SinInOut), Task.Delay(1200));
+            OpeningView.IsVisible = false;
+        }
+
         // ---------- عوض شدن اینترنت ----------
         // مثلاً از وای‌فای به اینترنت موبایل: نتیجه‌ی تست‌ها مال اینترنت قبلیه و روی این یکی معمولاً جواب نمی‌دن. قبلاً برنامه این رو
         // نمی‌فهمید، «اتصال» سراغ همون سرورها می‌رفت و اولش «سرور مناسبی پیدا نشد» می‌اومد (گزارش ۱۳ دسامبر ۲۰۲۶)، و نتیجه‌های
@@ -128,9 +155,35 @@ namespace Derafsh.Client
         // اگه واقعاً عوض شده بود، تست‌های قبلی کنار می‌رن و روی اینترنت تازه از نو تست می‌شه (به ترتیب سالم‌های همین اینترنت).
         private Task? _networkCheck;
         private CancellationTokenSource? _networkDebounce;
+        private string _physicalNetwork = NetworkHistory.Physical;
+        private bool _networkAssumed;   // اسم اینترنت فعلاً حدسه (NetworkHistory.Assume)؛ CheckNetworkAsync باید کارش رو کامل کنه
+
+        private void NotifyGuardNetworkChanged(bool betterKnown = false)
+        {
+#if ANDROID
+            DerafshVpnService.NetworkChanged(betterKnown);
+#elif WINDOWS
+            _guard?.NetworkChanged(betterKnown);
+#endif
+        }
 
         private void OnConnectivityChanged(object? sender, ConnectivityChangedEventArgs e) => MainThread.BeginInvokeOnMainThread(() =>
         {
+            // شبکه‌ی خود دستگاه؛ روشن و خاموش شدن VPN هم همین رویداد رو می‌فرسته و تغییر اینترنت نیست
+            string physical = NetworkHistory.PhysicalOf(e.ConnectionProfiles);
+            bool changed = physical.Length > 0 && _physicalNetwork.Length > 0 && physical != _physicalNetwork;
+            if (physical.Length > 0) _physicalNetwork = physical;
+            // همون لحظه: سرورهای مناسب این اینترنت روی صفحه و توی صف نگهبان، نه بعد از شناختن اسم اینترنت‌دهنده
+            if (changed)
+            {
+                string old = NetworkHistory.NetworkKey;
+                if (NetworkHistory.Assume(physical))
+                {
+                    _networkAssumed = true;
+                    ShowNetworkServers(old, notifyGuard: true);
+                }
+                else if (isConnected) NotifyGuardNetworkChanged();
+            }
             _networkDebounce?.Cancel();
             var cts = _networkDebounce = new CancellationTokenSource();
             _networkCheck = CheckNetworkAsync(cts.Token);
@@ -140,19 +193,14 @@ namespace Derafsh.Client
         {
             try { await Task.Delay(2500, token); } catch (OperationCanceledException) { return; }
             string before = NetworkHistory.NetworkKey;
-            await NetworkHistory.DetectAsync(force: true);
+            long lookup = Environment.TickCount64;
+            await NetworkHistory.DetectAsync(force: true, token: token);
+            if (!token.IsCancellationRequested) ConnectionGuard.Timing("network_lookup", lookup);
             string now = NetworkHistory.NetworkKey;
-            if (token.IsCancellationRequested || now == before || now == "unknown") return;
-            var cloud = _configService.ParseFile(CloudPath, false).Select(s => s.Config).ToHashSet();
-            foreach (var c in cloud) { _pingCache.Remove(c); _speedCache.Remove(c); NoYouTube.Remove(c); }
-            _discoverGen++;   // تستی که روی اینترنت قبلی در جریان بود دیگه نتیجه ثبت نکنه
-            _discovering = false;
-            _discoveryDone = false;
-            _retryRound = 0;
-            LoadConfigs();
-            UpdateOnlineHeader();
-            UpdateEmptyState();
-            UpdateHome();
+            if (token.IsCancellationRequested || (now == before && !_networkAssumed) || now == "unknown") return;
+            _networkAssumed = false;
+            // حدس درست بود: لیست و صف همون لحظه عوض شدن. وگرنه حالا (مثلاً از یک وای‌فای به وای‌فای دیگر، که نگهبان هنوز خبر ندارد)
+            if (now != before) ShowNetworkServers(before, notifyGuard: true);
             string name = NetworkHistory.NetworkName.Length > 0 ? $" ({NetworkHistory.NetworkName})" : "";
             if (!isConnected) StatusLabel.Text = $"اینترنت عوض شد{name}؛ سرورها روی اینترنت تازه تست می‌شوند…";
             _ = DiscoverAsync(fresh: false);
@@ -197,7 +245,9 @@ namespace Derafsh.Client
             if (view == null) return;
             var insets = AndroidX.Core.View.ViewCompat.GetRootWindowInsets(view);
             if (insets == null) return;
-            var bars = insets.GetInsets(AndroidX.Core.View.WindowInsetsCompat.Type.SystemBars() | AndroidX.Core.View.WindowInsetsCompat.Type.DisplayCutout());
+            // IgnoringVisibility: اگر برنامه پشت صفحه‌ی قفل باز شود، نوار پایین اندروید هنوز پنهان است و اندازه‌اش صفر خوانده می‌شد؛
+            // بعد از باز شدن قفل، نوار خانه/سرورها/تنظیمات زیر دکمه‌های اندروید می‌ماند (۲۵ دسامبر ۲۰۲۶، در ۱.۱۷ هم بود)
+            var bars = insets.GetInsetsIgnoringVisibility(AndroidX.Core.View.WindowInsetsCompat.Type.SystemBars() | AndroidX.Core.View.WindowInsetsCompat.Type.DisplayCutout());
             double d = DeviceDisplay.MainDisplayInfo.Density;
             if (d <= 0) return;
             var pad = new Thickness(bars.Left / d, bars.Top / d, bars.Right / d, bars.Bottom / d);
@@ -246,7 +296,7 @@ namespace Derafsh.Client
 
         private void ShowView(View view)
         {
-            foreach (var v in new View[] { HomeView, ServersView, SettingsView, AppsView }) v.IsVisible = v == view;
+            foreach (var v in new View[] { HomeView, ServersView, SettingsView, AppsView, OwnView }) v.IsVisible = v == view;
             var current = view == HomeView ? NavHome : view == ServersView ? NavServers : NavSettings;   // «برنامه‌ها و VPN» زیر تنظیماته
             foreach (var (tab, icon, label) in new[] { (NavHome, NavHomeIcon, NavHomeLabel), (NavServers, NavServersIcon, NavServersLabel), (NavSettings, NavSettingsIcon, NavSettingsLabel) })
             {
@@ -293,6 +343,8 @@ namespace Derafsh.Client
         protected override bool OnBackButtonPressed()
         {
             if (AppsView.IsVisible) { CloseApps(); return true; }
+            if (OwnView.IsVisible) { ShowView(SettingsView); return true; }
+            if (_selecting) { SetSelecting(false); return true; }
             if (!HomeView.IsVisible) { ShowView(HomeView); return true; }
             return base.OnBackButtonPressed();
         }
@@ -315,15 +367,31 @@ namespace Derafsh.Client
         // ربات درفش (bot/worker.js): ?start=channel مستقیم «معرفی کانال»، ?start=report مستقیم «گزارش مشکل»
         private async void OnSuggestChannelClicked(object sender, EventArgs e) => await OpenLinkAsync(BotUrl + "?start=channel");
 
-        // «گزارش مشکل»: چیزهایی که برای پیدا کردن مشکل لازمه کپی می‌شه و ربات در حالت گزارش باز می‌شه، کاربر فقط می‌چسبونه.
+        // «گزارش مشکل»: چیزهایی که برای پیدا کردن مشکل لازمه آماده توی چت ربات نوشته می‌شه (?text=)؛ کاربر می‌بینه، مشکل رو زیرش می‌نویسه و
+        // خودش می‌فرسته. کپی هم می‌شه، برای وقتی که متن توی چت نیومد (مثلاً کسی که ربات رو هنوز شروع نکرده).
         // (در گزارش شاهین، ۲۰ نوامبر ۲۰۲۶، نسخه و تعداد سرورهای تست‌شده و سن لیست معلوم نبود.) IP و لینک کانفیگ‌ها توش نیست.
         private async void OnReportProblemClicked(object sender, EventArgs e)
         {
+            try { await Clipboard.Default.SetTextAsync(ReportText(20)); } catch { }
+            // لینک خیلی بلند باز نمی‌شه (ویندوز حدود ۲۰۰۰ نویسه)؛ رویدادهای کمتر، و اگه باز هم جا نشد فقط کپی
+            int limit = DeviceInfo.Current.Platform == DevicePlatform.WinUI ? 2000 : 7500;
+            string? link = new[] { 20, 12, 6, 0 }.Select(n => BotUrl + "?text=" + Uri.EscapeDataString(ReportText(n))).FirstOrDefault(l => l.Length <= limit);
+            if (await DisplayAlertAsync("گزارش مشکل", link != null
+                    ? "ربات درفش با اطلاعات برنامه باز می‌شود. مشکل را زیر متن بنویسید و بفرستید؛ تا ارسال را نزنید چیزی فرستاده نمی‌شود. اگر متن در چت نبود، بچسبانید (کپی شده است). اگر تلگرام باز نشد، اول وصل شوید."
+                    : "اطلاعات برنامه کپی شد. در ربات درفش متن کپی‌شده را بچسبانید و مشکل را زیرش بنویسید. اگر تلگرام باز نشد، اول وصل شوید.",
+                    "باز کردن ربات", "لغو"))
+                await OpenLinkAsync(link ?? BotUrl + "?start=report");
+        }
+
+        // خط اول رو ربات می‌شناسه (bot/worker.js، APP_INFO)؛ عوضش نکنید
+        private string ReportText(int maxEvents)
+        {
+            var events = ConnectionGuard.RecentEvents.TakeLast(maxEvents).ToList();
             var cloud = _configService.ParseFile(CloudPath, false).Select(s => s.Config).Distinct().ToList();
             int tested = cloud.Count(c => _pingCache.ContainsKey(c));
             int working = cloud.Count(c => _pingCache.TryGetValue(c, out var p) && p is > 0 and < NoReply);
             string network = NetworkHistory.NetworkName.Length > 0 ? $"{NetworkHistory.NetworkName} ({NetworkHistory.NetworkKey})" : NetworkHistory.NetworkKey;
-            string text = string.Join("\n", new[]
+            return string.Join("\n", new[]
             {
                 "— اطلاعات برنامه —",
                 $"نسخه: {typeof(MainPage).Assembly.GetName().Version?.ToString(3)} · {(DeviceInfo.Current.Platform == DevicePlatform.WinUI ? "Windows" : DeviceInfo.Current.Platform.ToString())} {DeviceInfo.Current.VersionString}",
@@ -338,15 +406,10 @@ namespace Derafsh.Client
 #if WINDOWS
                 $"حالت تونل: {WinUI.Tunnel.Describe()}",
 #endif
-            }.Concat(ConnectionGuard.RecentEvents.Count > 0
-                ? new[] { "— رویدادهای اخیر اتصال —" }.Concat(ConnectionGuard.RecentEvents)
+            }.Concat(events.Count > 0
+                ? new[] { "— رویدادهای اخیر اتصال —" }.Concat(events)
                 : Array.Empty<string>())
              .Concat(new[] { "— مشکل را این پایین بنویسید —", "" }));
-            try { await Clipboard.Default.SetTextAsync(text); } catch { }
-            if (await DisplayAlertAsync("گزارش مشکل",
-                    "اطلاعات برنامه کپی شد. در ربات درفش متن کپی‌شده را بچسبانید و مشکل را زیرش بنویسید. اگر تلگرام باز نشد، اول وصل شوید.",
-                    "باز کردن ربات", "لغو"))
-                await OpenLinkAsync(BotUrl + "?start=report");
         }
 
         private async Task OpenLinkAsync(string url)
@@ -363,6 +426,7 @@ namespace Derafsh.Client
         private void RefreshListPicker()
         {
             var keys = new List<(string key, string text)> { (ListOnline, "آنلاین"), (ListPersonal, "شخصی") };
+            foreach (var sub in ReadSubscriptions()) keys.Add((SubPrefix + sub.Url, SubscriptionName(sub.Url)));
             foreach (var list in ReadSavedLists().OrderByDescending(l => l.Saved)) keys.Add((SavedPrefix + list.Name, list.Name));
             if (keys.All(k => k.key != _currentList)) _currentList = ListOnline;
             ListChips.ItemsSource = keys.Select(k => new ChipItem { Key = k.key, Text = k.text, IsSelected = k.key == _currentList }).ToList();
@@ -373,12 +437,14 @@ namespace Derafsh.Client
         {
             if (sender is not Button { CommandParameter: ChipItem chip } || chip.Key == _currentList) return;
             _currentList = chip.Key;
+            _rowTest?.Cancel();   // تست لیست قبلی
+            if (_selecting) SetSelecting(false);
             RefreshListPicker();
             LoadConfigs();
             RefreshLocationChips();   // بعد از LoadConfigs، با شمارش‌های همین لیست
             StartLocationScan();
             if (_currentList != ListOnline) _ = TestRowsAsync(onlyUntested: true);
-            if (_currentList == ListPersonal) _ = RefreshSubscriptionsAsync();
+            if (_currentList.StartsWith(SubPrefix)) _ = RefreshSubscriptionsAsync();
         }
 
         private void LoadConfigs()
@@ -399,17 +465,22 @@ namespace Derafsh.Client
                 // فقط کانفیگ‌هایی که روی همین اینترنت جواب دادن (تست خودکار)، توی مکان انتخابی، به‌علاوه‌ی ستاره‌دارها
                 var list = _configService.ParseFile(CloudPath, false).DistinctBy(x => x.Config).ToList();
                 Decorate(list, _cloudSources, favs);
+                // هیچ سرور سالمی نیست: کندها هم دیده شوند. صفحه «هیچ سروری جواب نداد» می‌گفت، در حالی که «اتصال» به آن‌ها وصل می‌شد
+                if (!list.Any(x => x.Ping is > 0 and < NoReply && Locations.Matches(x.Config)))
+                    foreach (var x in list)
+                        if (_slowCache.TryGetValue(x.Config, out var slow)) { x.Ping = slow.ping; x.Speed = SlowSpeed(slow.received); }
                 _onlineGroup = new ServerGroup("", Ordered(list.Where(x => x.IsFavorite || (x.Ping is > 0 and < NoReply && Locations.Matches(x.Config)))));
                 ServerGroups.Add(_onlineGroup);
                 UpdateOnlineHeader();
             }
+            else if (_currentList.StartsWith(SubPrefix)) AddSubscriptionGroup(favs);
             else AddSavedGroup(_currentList[SavedPrefix.Length..], favs);
 
             ServerListView.ItemsSource = null; ServerListView.ItemsSource = ServerGroups;
 
             // سرور انتخابی کاربر بعد از لود دوباره هم علامت‌دار بمونه
             var match = keep == null || _autoServer ? null : AllServers.FirstOrDefault(x => x.Config == keep);
-            if (match != null) { foreach (var x in AllServers) x.IsSelected = false; match.IsSelected = true; }
+            if (match != null) MarkRows(match.Config);
 
             UpdateEmptyState();
         }
@@ -419,6 +490,7 @@ namespace Derafsh.Client
             var list = _configService.ParseFile(UserPath, true).DistinctBy(x => x.Config).ToList();
             Decorate(list, new(), favs);
             foreach (var s in list) s.Source = "شخصی";
+            ShowSlowRows(list);
             return list;
         }
 
@@ -667,9 +739,10 @@ namespace Derafsh.Client
             if (string.IsNullOrWhiteSpace(input)) return;
 
             var found = ConfigLinkRegex.Matches(input).Select(m => m.Value.Trim()).ToList();
-            // لینک اشتراک: هر آدرس http(s) که خودش تکه‌ای از لینک یه کانفیگ نبود
+            // لینک اشتراک: هر آدرس http(s) که خودش تکه‌ای از لینک یه کانفیگ نبود؛ هر کدوم یه لیست جدا (MainPage.Subscriptions.cs)
             var subs = SubscriptionRegex.Matches(ConfigLinkRegex.Replace(input, " ")).Select(m => m.Value.TrimEnd('.', '،', ',', ')', ']')).Distinct().Take(5).ToList();
-            int failedSubs = 0;
+            int failedSubs = 0, subConfigs = 0;
+            string? target = null;
             if (subs.Count > 0)
             {
                 AddConfigButton.IsEnabled = false;
@@ -679,10 +752,11 @@ namespace Derafsh.Client
                     foreach (var url in subs)
                     {
                         string? text = await DownloadSubscriptionAsync(url);
-                        var links = text == null ? new List<string>() : ConfigLinkRegex.Matches(ConfigService.ExpandSubscription(text)).Select(m => m.Value.Trim()).ToList();
-                        if (links.Count == 0) failedSubs++;
-                        else RememberSubscription(url, links);   // از این به بعد هر ۶ ساعت خودکار تازه می‌شه (MainPage.Subscriptions.cs)
-                        found.AddRange(links);
+                        var links = text == null ? new List<string>() : SubscriptionLinks(text);
+                        if (links.Count == 0) { failedSubs++; continue; }
+                        RememberSubscription(url, links);
+                        subConfigs += links.Count;
+                        target = SubPrefix + url;
                     }
                 }
                 finally { AddConfigButton.IsEnabled = true; }
@@ -693,9 +767,19 @@ namespace Derafsh.Client
             if (fresh.Count > 0)
             {
                 await File.AppendAllLinesAsync(UserPath, fresh);
-                if (_currentList != ListPersonal) { _currentList = ListPersonal; RefreshListPicker(); }
+                target ??= ListPersonal;
+            }
+            if (target != null)
+            {
+                _currentList = target;
+                RefreshListPicker();
                 LoadConfigs();
-                StatusLabel.Text = $"{Fa(fresh.Count)} کانفیگ به لیست شخصی اضافه شد" + (failedSubs > 0 ? $"؛ {Fa(failedSubs)} لینک اشتراک باز نشد" : "") + ". در حال تست…";
+                StatusLabel.Text = string.Join("؛ ", new[]
+                {
+                    subConfigs > 0 ? $"لیست اشتراک با {Fa(subConfigs)} کانفیگ اضافه شد" : "",
+                    fresh.Count > 0 ? $"{Fa(fresh.Count)} کانفیگ به لیست شخصی اضافه شد" : "",
+                    failedSubs > 0 ? $"{Fa(failedSubs)} لینک اشتراک باز نشد" : "",
+                }.Where(x => x.Length > 0)) + ". در حال تست…";
                 _ = TestRowsAsync(onlyUntested: true);
             }
             else if (failedSubs > 0)
@@ -766,7 +850,7 @@ namespace Derafsh.Client
         {
             if (sender is not Button { CommandParameter: Server s }) return;
             const string Connect = "اتصال به همین سرور", Test = "تست سرعت و پینگ", Gemini = "بررسی Gemini", ShareIt = "اشتراک: QR و لینک",
-                         Save = "افزودن به لیست شخصی", Delete = "حذف از لیست شخصی";
+                         Save = "افزودن به لیست شخصی", Delete = "حذف از این لیست";
             string star = s.IsFavorite ? "برداشتن ستاره" : "ستاره (همیشه اول لیست)";
             var buttons = new List<string> { Connect, Test, Gemini, ShareIt, star };
             if (s.ShowSave) buttons.Add(Save);
@@ -785,21 +869,27 @@ namespace Derafsh.Client
 
         private async void OnListMoreClicked(object sender, EventArgs e)
         {
-            bool online = _currentList == ListOnline, personal = _currentList == ListPersonal;
+            bool online = _currentList == ListOnline, personal = _currentList == ListPersonal, sub = _currentList.StartsWith(SubPrefix);
             const string SaveList = "ذخیره‌ی سالم‌ها به‌عنوان لیست", ShareWorking = "اشتراک همه‌ی سالم‌ها", DeleteList = "حذف این لیست",
-                         Subscriptions = "لینک‌های اشتراک", Refresh = "دریافت لیست تازه";
+                         RefreshSub = "تازه کردن از لینک اشتراک", Refresh = "دریافت لیست تازه",
+                         DeleteBroken = "حذف آن‌هایی که کار نمی‌کنند", DeleteSome = "انتخاب و حذف چندتایی", Own = "ساخت سرور شخصی";
             var buttons = new List<string>();
             if (online) buttons.Add(Refresh);   // کم پیش می‌آد لازم بشه: هر ۲ ساعت تازه می‌شه و وقتی هیچ سروری پیدا نشه خودش می‌گیره
-            if (personal) buttons.Add(Subscriptions);
-            if (online || personal) buttons.Add(SaveList);
+            if (sub) buttons.Add(RefreshSub);
+            if (personal) buttons.Add(Own);
+            if (!online && AllServers.Count > 0) { buttons.Add(DeleteBroken); buttons.Add(DeleteSome); }
+            if (online || personal || sub) buttons.Add(SaveList);
             buttons.Add(ShareWorking);
             string? choice = await DisplayActionSheetAsync("این لیست", "لغو", online || personal ? null : DeleteList, buttons.ToArray());
             switch (choice)
             {
                 case SaveList: OnSaveListClicked(sender, e); break;
                 case ShareWorking: OnShareWorkingClicked(sender, e); break;
-                case DeleteList: OnDeleteSavedListClicked(sender, e); break;
-                case Subscriptions: await ManageSubscriptionsAsync(); break;
+                case DeleteList: if (sub) await DeleteCurrentSubscriptionAsync(); else OnDeleteSavedListClicked(sender, e); break;
+                case RefreshSub: await RefreshCurrentSubscriptionAsync(); break;
+                case DeleteBroken: await RemoveBrokenAsync(); break;
+                case DeleteSome: StartSelecting(); break;
+                case Own: OpenOwnServer(); break;
                 case Refresh: await UpdateOnlineConfigs(); break;
             }
         }
@@ -818,16 +908,8 @@ namespace Derafsh.Client
 
         private async Task DeleteServer(Server s)
         {
-            if (!await DisplayAlertAsync("این کانفیگ حذف شود؟", $"{Q(s.City)} از لیست شخصی شما حذف می‌شود.", "حذف", "لغو")) return;
-            try
-            {
-                var lines = (await File.ReadAllLinesAsync(UserPath)).ToList();
-                lines.RemoveAll(l => l.Trim() == s.Config);
-                await File.WriteAllLinesAsync(UserPath, lines);
-                LoadConfigs();
-                StatusLabel.Text = $"{Q(s.City)} حذف شد";
-            }
-            catch { StatusLabel.Text = "این کانفیگ حذف نشد."; }
+            if (!await DisplayAlertAsync("این کانفیگ حذف شود؟", $"{Q(s.City)} از همین لیست حذف می‌شود.", "حذف", "لغو")) return;
+            RemoveFromList(new() { s.Config });
         }
 
         // زدن روی یه ردیف: همین سرور برای اتصال انتخاب می‌شه (انتخاب دستی)
@@ -835,14 +917,23 @@ namespace Derafsh.Client
         {
             if (e.SelectedItem is not Server s) return;
             ServerListView.SelectedItem = null;   // انتخاب رو خودمون با حاشیه‌ی طلایی نشون می‌دیم
-            SelectServer(s);
+            if (_selecting) ToggleMark(s); else SelectServer(s);
         }
 
         private void SelectServer(Server s)
         {
             if (!_autoServer && _currentServer?.Config == s.Config) return;
+            // خودکار همین الان روی همین سرور است: فقط ثابتش کن، بدون قطع و وصل. ۲۵ دسامبر ۲۰۲۶: درفش خودش به «سرور من» رفته بود، صفحه
+            // «وصل به سرور من» می‌گفت و با عوض شدن اینترنت رفت سراغ سرور دیگر؛ برای کاربر انگار انتخابش نادیده گرفته شد
+            bool already = isConnected && _autoServer && !_connecting && CurrentLink() == s.Config;
             ChooseServer(s);
-            if (isConnected)
+            if (already)
+            {
+                ConnectionGuard.Pinned = true;
+                MiniStateLabel.Text = ConnectedText();
+                StatusLabel.Text = $"{Q(s.City)} ثابت شد؛ با عوض شدن اینترنت هم روی همین سرور می‌مانید.";
+            }
+            else if (isConnected)
             {
                 StatusLabel.Text = $"در حال رفتن به {Q(s.City)}…";
                 Disconnect();
@@ -851,10 +942,13 @@ namespace Derafsh.Client
             else StatusLabel.Text = $"{Q(s.City)} انتخاب شد. «اتصال» را بزنید.";
         }
 
+        // «خودکار» یعنی درفش اگر لازم شد عوضش می‌کند؛ «ثابت» یعنی کاربر انتخابش کرده و عوض نمی‌شود
+        private string ConnectedText() => $"وصل به {Q(_currentServer?.City ?? Preferences.Default.Get("connected_name", ""))} · {(_autoServer ? "خودکار" : "ثابت")}";
+
         private void ChooseServer(Server s)
         {
             _autoServer = false;
-            foreach (var item in AllServers) item.IsSelected = item.Config == s.Config;
+            MarkRows(s.Config);
             _currentServer = s;
             UpdateHome();
         }
@@ -863,8 +957,9 @@ namespace Derafsh.Client
         {
             _autoServer = true;
             ConnectionGuard.Pinned = false;   // وصلیم: از همین الان نگهبان اگه لازم شد عوض می‌کنه
-            foreach (var item in AllServers) item.IsSelected = false;
+            MarkRows(null);
             if (!isConnected) _currentServer = null;
+            else MiniStateLabel.Text = ConnectedText();
             UpdateHome();
             StatusLabel.Text = isConnected
                 ? "از این به بعد اگر این سرور قطع یا کند شود، درفش خودش به سرور سالم دیگری می‌رود."
@@ -908,7 +1003,7 @@ namespace Derafsh.Client
                 s.Ping = _pingCache.TryGetValue(s.Config, out var p) ? p : -1;
                 s.Speed = _speedCache.TryGetValue(s.Config, out var sp) ? sp : -1;
                 s.IsPinging = _pinging.Contains(s.Config);
-                s.IsSelected = !_autoServer && _currentServer?.Config == s.Config;
+                s.IsSelected = _selecting ? _marked.Contains(s.Config) : !_autoServer && _currentServer?.Config == s.Config;
             }
         }
 
@@ -987,6 +1082,9 @@ namespace Derafsh.Client
                 _sessionTimer.Interval = TimeSpan.FromSeconds(1);
                 _sessionTimer.Tick += (_, _) => { if (HomeView.IsVisible) ShowSessionTime(); };
             }
+#if ANDROID
+            if (_pagePaused) return;
+#endif
             _sessionTimer.Start();
         }
 
@@ -1016,7 +1114,7 @@ namespace Derafsh.Client
                 case ConnState.Connected:
                     text = "قطع اتصال"; stateText = "وصل هستید";
                     detail ??= "";
-                    mini = $"وصل به {Q(_currentServer?.City ?? Preferences.Default.Get("connected_name", ""))}";
+                    mini = ConnectedText();
                     break;
                 default:
                     text = "اتصال"; stateText = "وصل نیستید";
@@ -1064,6 +1162,8 @@ namespace Derafsh.Client
                 return $"سرور انتخابی شما: {Q(_currentServer.City)}" + (_currentServer.Ping is > 0 and < NoReply ? $"  ·  {Ms(_currentServer.Ping)}" : "");
             var best = WorkingServers().FirstOrDefault();
             if (best != null && !RequireGemini) return $"بهترین سرور الان: {Q(best.City)}  ·  " + (best.Speed > 0 ? $"{Kbs(best.Speed)}  ·  " : "") + Ms(best.Ping);
+            if (!_discovering && !RequireGemini && BestSlowServer() is { } slow)
+                return $"فقط سرورهای کند جواب دادند. بهترین: {Q(slow.City)}  ·  {Kbs(SlowSpeed(_slowCache[slow.Config].received))}";
             if (_discovering)
                 return Locations.Selected.Length > 0 ? $"سرورهای {Locations.Describe(Locations.Selected)} روی همین اینترنت تست می‌شوند…" : "سرورها روی همین اینترنت تست می‌شوند…";
             string where = Locations.Selected.Length > 0 ? $" در {Locations.Describe(Locations.Selected)}" : "";
@@ -1091,7 +1191,7 @@ namespace Derafsh.Client
                 // خودکار: اگه سرور انتخاب‌شده بعد از وصل شدن جواب نداد، سرور بعدی (تا سه تا)
                 for (int attempt = 1; attempt <= 3 && !_cancelFind; attempt++)
                 {
-                    var target = await PickBestServerAsync();
+                    var target = await PickBestServerAsync(waited: attempt > 1);
                     if (target == null) return;
                     if (await ConnectToAsync(target, quiet: attempt < 3)) return;
                     StatusLabel.Text = $"{Q(target.City)} جواب نداد؛ سرور بعدی امتحان می‌شود…";
@@ -1106,7 +1206,7 @@ namespace Derafsh.Client
 
         // سریع‌ترین سرور سالم (و اگه گزینه‌ی جمینی روشنه، سریع‌ترینی که جمینی رو باز می‌کنه).
         // اگه هنوز چیزی پیدا نشده، صبر می‌کنه تا تست خودکار اولین سرورهای سالم رو پیدا کنه.
-        private async Task<Server?> PickBestServerAsync()
+        private async Task<Server?> PickBestServerAsync(bool waited)
         {
             SetConnState(ConnState.Finding);
             var sw = Stopwatch.StartNew();
@@ -1118,7 +1218,7 @@ namespace Derafsh.Client
                 // تست ادامه داره، تا ۴۰ ثانیه صبر برای یه سرور سریع، وگرنه همون کندها
                 int bucket = working.Any() ? SpeedBucket(_speedCache.GetValueOrDefault(working[0].Config, -1)) : 3;
                 bool onlySlow = bucket == 2;
-                if (onlySlow && _discovering && sw.Elapsed < TimeSpan.FromSeconds(40))
+                if (onlySlow && _discovering && !_firstStageDone && sw.Elapsed < TimeSpan.FromSeconds(40))
                 {
                     SetConnState(ConnState.Finding, "فقط سرورهای کند جواب داده‌اند؛ دنبال یک سرور سریع‌تر…");
                     await Task.Delay(700);
@@ -1139,6 +1239,11 @@ namespace Derafsh.Client
                     if (withGemini != null) return withGemini;
                 }
                 bool searching = _discovering || _isUpdating;
+                // سه سرور کند و ۱۵ ثانیه (روی همراه اول اندازه گرفتن ۱۰ سرور کند، سه‌تا سه‌تا، ۴۰ ثانیه طول می‌کشید)،
+                // مرحلهٔ اول تمام شد، ۴۰ ثانیه گذشت (یا کل لیست تست شد) و هیچ سرور سالمی نیست: بهترین سرور کند، نه ۳ دقیقه انتظار و بعد هیچی.
+                // بعد از وصل شدن نگهبان خودش دنبال سریع‌تر می‌گردد
+                if (!working.Any() && !RequireGemini && (waited || _firstStageDone || (_slowCache.Count >= 3 && sw.Elapsed > TimeSpan.FromSeconds(15)) || sw.Elapsed > TimeSpan.FromSeconds(40) || (!searching && _discoveryDone))
+                    && BestSlowServer() is { } slow) return slow;
                 if (!searching && !_discoveryDone) { _ = DiscoverAsync(fresh: false); searching = true; }
                 // کل لیست قبلاً تست شده و هیچی سالم نمونده (مثلاً همون سالم‌ها یکی‌یکی مردن): یه بار همه از نو، بعد «پیدا نشد»
                 if (!searching && !retested && !working.Any()) { retested = true; _ = DiscoverAsync(fresh: true); searching = true; }
@@ -1176,6 +1281,13 @@ namespace Derafsh.Client
             return null;
         }
 
+        private Server? BestSlowServer()
+        {
+            string? link = _slowCache.Where(x => Locations.Matches(x.Key)).OrderByDescending(x => x.Value.received).ThenBy(x => x.Value.ping)
+                                     .Select(x => x.Key).FirstOrDefault();
+            return link == null ? null : AllServers.FirstOrDefault(x => x.Config == link) ?? NewServer(link);
+        }
+
         // سرورهای سالم روی همین اینترنت از همه‌ی لیست‌ها (آنلاین، شخصی، ذخیره‌شده‌ها)، سریع‌ترین اول؛ فقط مکان انتخابی
         private List<Server> WorkingServers(bool anyLocation = false)
         {
@@ -1190,6 +1302,7 @@ namespace Derafsh.Client
                 .OrderBy(c => NoYouTube.Contains(c))   // یوتیوب رو باز نمی‌کنه: ویدیو پخش نمی‌شه
                 .ThenBy(c => SpeedBucket(_speedCache.GetValueOrDefault(c, -1)))
                 .ThenByDescending(c => NetworkHistory.Score(c) + CommunityReports.Score(c) > 0.5)
+                .ThenBy(c => ConnectionGuard.SegmentCostMs(_pingCache[c], _speedCache.GetValueOrDefault(c, -1)))
                 .ThenBy(c => _pingCache[c])
                 .Select(c => shown.FirstOrDefault(x => x.Config == c) ?? NewServer(c))
                 .OfType<Server>()
@@ -1215,6 +1328,7 @@ namespace Derafsh.Client
         private async Task<bool> ConnectToAsync(Server target, bool quiet)
         {
             _currentServer = target;
+            bool slowOnly = _slowCache.ContainsKey(target.Config);   // سرور سالمی نبود؛ BestSlowServer
             SetConnState(ConnState.Connecting);
             try
             {
@@ -1243,29 +1357,46 @@ namespace Derafsh.Client
 #endif
 
                 // یه درخواست واقعی از داخل همین اتصال؛ سروری که فقط «وصل» می‌شه ولی اینترنت نمی‌ده قبول نیست
-                if (!await ConnectionGuard.ProbeAsync(8) && !await ConnectionGuard.ProbeAsync(8))
+                if (!await ConnectionGuard.ProbeAsync(8) && !await ConnectionGuard.ProbeAsync(8, alternate: true))
                     throw new Exception("سرور وصل شد ولی اینترنت از داخلش باز نشد.");
                 // یه دانلود کوتاه واقعی هم: بعضی سرورها تست رو رد می‌کنن و به درخواست کوچک جواب می‌دن، ولی درست بعد از وصل شدن بعد از
                 // چند کیلوبایت می‌ایستن (مثلاً «London 1» روی همراه اول، ۶ دسامبر ۲۰۲۶: وصل شد و دانلود صفر). سرور خودکار: سرور بعدی؛
                 // سرور انتخابی خود کاربر وصل می‌مونه (خودش خواسته)
-                if (_autoServer && await ConnectionGuard.MeasureSpeedAsync(XrayProc.OwnPort, maxSeconds: 5, maxBytes: 250_000) < MinUsefulSpeed)
-                    throw new Exception("سرور وصل شد ولی دانلود از داخلش رد نشد.");
+                if (_autoServer)
+                {
+                    var download = await ConnectionGuard.MeasureDownloadAsync(XrayProc.OwnPort, maxSeconds: 6, maxBytes: 600_000);
+                    if (download.speed < MinUsefulSpeed && !(slowOnly && download.received >= SlowBytes)) throw new Exception("سرور وصل شد ولی دانلود از داخلش رد نشد.");
+#if ANDROID
+                    if (download.received >= 400_000) DerafshVpnService.ConfirmStartupDownload(target.Config);
+#endif
+                }
 #if WINDOWS
                 EnableProxy();   // پروکسی سیستم فقط وقتی سرور واقعاً جواب داد؛ وگرنه اینترنت کاربر قطع می‌شد
 #endif
 
-                // IP و شهرِ سرور، از داخل خود اتصال
-                var (ip, location) = await ConnectionGuard.ExitLocationAsync();
 #if ANDROID
-                DerafshVpnService.SetLocation(location);   // توی اعلان ثابت VPN هم نشون داده می‌شه
+                if (!DerafshVpnService.IsRunning || _cancelFind)
+                {
+                    _cancelFind = true;
+                    Disconnect();
+                    return false;
+                }
+#else
+                var (ip, location) = await ConnectionGuard.ExitLocationAsync();
 #endif
 
                 isConnected = true;
                 Preferences.Default.Set("connected_name", target.City);
+#if ANDROID
+                // کاربر بعد از تأیید اتصال می‌تواند فوراً قطع کند، حتی اگر سرویس شهر هنوز پاسخ نداده باشد.
+                SetConnState(ConnState.Connected, Q(target.City));
+                _ = ShowAndroidExitAsync(target.Config, target.City, DerafshVpnService.LookupExitAsync());
+#else
                 SetConnState(ConnState.Connected, ip != null
                     ? $"{Q(target.City)}  ·  {location}  ·  IP {ip}"
                     : $"{Q(target.City)}  ·  IP بررسی نشد؛ یک سایت را باز کنید تا مطمئن شوید");
-                StatusLabel.Text = "";
+#endif
+                StatusLabel.Text = slowOnly && _autoServer ? "فعلاً فقط سرور کند جواب داد: برای پیام خوب است، ویدیو شاید باز نشود. دنبال سرور سریع‌تر می‌گردد." : "";
                 UpdateHome();
                 ConnectionGuard.Pinned = !_autoServer;   // سرور انتخابی خود کاربر: نگهبان عوضش نمی‌کنه
                 StartGuard();
@@ -1282,6 +1413,7 @@ namespace Derafsh.Client
             catch (Exception ex)
             {
                 _pingCache[target.Config] = NoReply;   // دفعه‌ی بعد سراغ سرور بعدی بره
+                _slowCache.Remove(target.Config);
                 foreach (var x in RowsOf(target.Config)) x.Ping = NoReply;
                 Disconnect();
                 if (!quiet) await DisplayAlertAsync("وصل نشد", $"{ex.Message}\nدوباره «اتصال» را بزنید تا سرور دیگری امتحان شود.", "باشه");
@@ -1291,6 +1423,39 @@ namespace Derafsh.Client
 
 
 #if ANDROID
+        private async Task ShowAndroidExitAsync(string link, string name, Task<(string? ip, string? location)> lookup)
+        {
+            var request = DerafshVpnService.ExitLookup;
+            var (ip, location) = await lookup;
+            if (!isConnected || !DerafshVpnService.IsRunning || CurrentLink() != link ||
+                request != DerafshVpnService.ExitLookup) return;
+            SetConnState(ConnState.Connected, ip != null
+                ? $"{Q(name)}  ·  {location}  ·  IP {ip}"
+                : $"{Q(name)}  ·  IP بررسی نشد");
+        }
+
+        private bool _pagePaused, _discoveryPaused;
+        private void PauseSessionDisplay(object? sender, EventArgs e)
+        {
+            _pagePaused = true;
+            _sessionTimer?.Stop();
+        }
+
+        private void ResumeSessionDisplay(object? sender, EventArgs e)
+        {
+            _pagePaused = false;
+            ApplySystemBarInsets();
+            if (_discoveryPaused)
+            {
+                _discoveryPaused = false;
+                if (!isConnected && !_connecting && !_isUpdating) _ = DiscoverAsync(fresh: false);
+            }
+            SyncVpnState();
+            if (!_session.IsRunning) return;
+            ShowSessionTime();
+            _sessionTimer?.Start();
+        }
+
         // VPN از اعلان («قطع اتصال») یا تنظیمات اندروید قطع شده: صفحه هم «وصل نیستید» بشه
         private void SyncVpnState()
         {
@@ -1306,11 +1471,27 @@ namespace Derafsh.Client
         protected override void OnAppearing()
         {
             base.OnAppearing();
-            SyncVpnState();
+            if (Window is { } window)
+            {
+                window.Stopped += PauseSessionDisplay;
+                window.Resumed += ResumeSessionDisplay;
+            }
+            ResumeSessionDisplay(this, EventArgs.Empty);
             // اندازه‌ی نوارهای سیستم گاهی بعد از اولین چیدمان آماده می‌شه
             ApplySystemBarInsets();
             FreeRemoteFocus();
             Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(400), () => { ApplySystemBarInsets(); FreeRemoteFocus(); });
+        }
+
+        protected override void OnDisappearing()
+        {
+            if (Window is { } window)
+            {
+                window.Stopped -= PauseSessionDisplay;
+                window.Resumed -= ResumeSessionDisplay;
+            }
+            PauseSessionDisplay(this, EventArgs.Empty);
+            base.OnDisappearing();
         }
 #endif
 
@@ -1329,6 +1510,7 @@ namespace Derafsh.Client
             _scanAllWhenDone = false;
             if (_discovering && _fullScanGen == _discoverGen)
             {
+                _discoveryCts?.Cancel();
                 _discoverGen++;
                 _discovering = false;
                 UpdateOnlineHeader();

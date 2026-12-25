@@ -2,7 +2,7 @@
 
 ## Xray-core
 
-Xray-core v26.10.22 from the **patterniha fork** (https://github.com/patterniha/Xray-core), the same core PattN ships:
+Xray-core (v26.12.22 on Android, v26.10.22 on Windows) from the **patterniha fork** (https://github.com/patterniha/Xray-core), the same core PattN ships:
 it keeps unencrypted VLESS/Trojan connections to public addresses working and adds the `dialMode` sockopt.
 The build downloads it and checks its SHA-256:
 
@@ -145,3 +145,32 @@ The app includes the [copyright and license](Derafsh.Client/Resources/Raw/katibe
 
 [Sahel](https://github.com/rastikerdar/sahel-font) by Saber Rastikerdar is distributed under the SIL Open Font License 1.1.
 The app includes the [copyright and license](Derafsh.Client/Resources/Raw/sahel_license.txt).
+
+## TCB
+
+The server script behind "سرور شخصی من" (`Derafsh.Client/Resources/Raw/own_server.js`) is from [TCB](https://github.com/4n0nymou3/tcb),
+with our change to how it picks a relay.
+
+```
+MIT License
+
+Copyright (c) 2026 Anonymous
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

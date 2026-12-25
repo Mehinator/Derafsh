@@ -36,6 +36,9 @@ var budget = TimeSpan.FromMinutes(args.Length > 4 ? double.Parse(args[4], Cultur
 var results = new ConcurrentDictionary<string, string>();
 var service = new ConfigService();
 // DERAFSH_FRAGMENT=1: configs built with TLS fragmentation, as the app builds them by default (to check it doesn't break them)
+// DERAFSH_OPEN_ROUTE=<ip>,<name>: Cloudflare configs through this address with this decoy name (OpenRoute; Xray 26.12.22 and later)
+string[] route = (Environment.GetEnvironmentVariable("DERAFSH_OPEN_ROUTE") ?? "").Split(',');
+string? openIp = route.Length == 2 ? route[0] : null, decoy = route.Length == 2 ? route[1] : null;
 bool fragment = Environment.GetEnvironmentVariable("DERAFSH_FRAGMENT") is { Length: > 0 } frag && frag != "0";
 // DERAFSH_FRAGMENT=packets,length,interval (e.g. tlshello,100-200,10-20) tries other fragment settings
 if (fragment && Environment.GetEnvironmentVariable("DERAFSH_FRAGMENT")!.Split(',') is { Length: 3 } fp)
@@ -53,7 +56,7 @@ foreach (var link in links)
 {
     try
     {
-        var config = JsonNode.Parse(service.GenerateXrayConfig(link, Tester.BasePort, fragment: fragment))!;
+        var config = JsonNode.Parse(service.GenerateXrayConfig(link, Tester.BasePort, fragment: fragment, openIp: openIp, decoy: decoy))!;
         var proxy = config["outbounds"]!.AsArray().First(o => (string?)o!["tag"] == "proxy")!.AsObject();
         outbounds.Add(new Candidate(link, (JsonObject)proxy.DeepClone()));
     }
@@ -138,6 +141,9 @@ async Task<(Process? proc, string error)> StartXrayAsync(List<Candidate> batch)
         });
         var outbound = (JsonObject)batch[i].Outbound.DeepClone();
         outbound["tag"] = $"o{i}";
+        // DERAFSH_SEND_THROUGH=<the phone's mobile data IP>: straight over mobile data while the phone stays on a VPN
+        // (binding to the interface by name is not permitted for adb shell)
+        if (Environment.GetEnvironmentVariable("DERAFSH_SEND_THROUGH") is { Length: > 0 } source) outbound["sendThrough"] = source;
         outs.Add(outbound);
         rules.Add(new JsonObject { ["type"] = "field", ["inboundTag"] = new JsonArray($"i{i}"), ["outboundTag"] = $"o{i}" });
     }
@@ -160,7 +166,7 @@ async Task<(Process? proc, string error)> StartXrayAsync(List<Candidate> batch)
         Adb("forward", "--remove-all");
         Adb("push", path, "/data/local/tmp/derafsh-test.json");
         for (int i = 0; i < batch.Count; i++) Adb("forward", $"tcp:{Tester.BasePort + i}", $"tcp:{Tester.BasePort + i}");
-        start = new ProcessStartInfo(adb, "shell /data/local/tmp/xray run -c /data/local/tmp/derafsh-test.json");
+        start = new ProcessStartInfo(adb, $"shell /data/local/tmp/{Environment.GetEnvironmentVariable("DERAFSH_PHONE_XRAY") ?? "xray"} run -c /data/local/tmp/derafsh-test.json");
     }
     start.RedirectStandardOutput = start.RedirectStandardError = true;
     start.UseShellExecute = false;

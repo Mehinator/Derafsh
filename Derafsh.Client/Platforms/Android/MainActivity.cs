@@ -22,6 +22,8 @@ namespace Derafsh.Client
                 var bars = AndroidX.Core.View.WindowCompat.GetInsetsController(window, window.DecorView);
                 bars.AppearanceLightStatusBars = false;
                 bars.AppearanceLightNavigationBars = false;
+                // نوار پایین هم‌رنگ برنامه، نه سیاه: وگرنه بعد از صفحه‌ی شروع یک‌دفعه رنگ عوض می‌کنه (از اندروید ۱۵ خودش شفافه)
+                if (!OperatingSystem.IsAndroidVersionAtLeast(35)) window.SetNavigationBarColor(Android.Graphics.Color.ParseColor("#100F24"));
             }
         }
 

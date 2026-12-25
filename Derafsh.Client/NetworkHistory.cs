@@ -85,6 +85,8 @@ namespace Derafsh.Client
             double failDays = e.LastFail == 0 ? 99 : (DateTime.UtcNow.Ticks - e.LastFail) / (double)TimeSpan.TicksPerDay;
             double score = Math.Min(e.Ok, 10) * Math.Exp(-okDays / 7) - Math.Min(e.Fail, 10) * 1.5 * Math.Exp(-failDays / 2);
             if (e.Speed >= 150 && okDays < 7) score += 1;
+            // فقط کند جواب داده (MainPage.SlowBytes): جلوتر از ناشناخته‌ها، ولی پشت سرورهای واقعاً خوب
+            if (score > 0 && e.Speed is > 0 and < MainPage.MinUsefulSpeed) score = Math.Min(score, 1);
             return score;
         }
 
@@ -103,19 +105,44 @@ namespace Derafsh.Client
             [31549] = "Shatel", [16322] = "ParsOnline", [43754] = "Asiatech", [50810] = "Mobinnet",
         };
 
+        // "wifi" یا "mobile"؛ خالی یعنی هیچ‌کدوم (مثلاً کامپیوتر با کابل)
+        public static string Physical => PhysicalOf(Connectivity.Current.ConnectionProfiles);
+        public static string PhysicalOf(IEnumerable<ConnectionProfile> profiles) =>
+            profiles.Contains(ConnectionProfile.WiFi) ? "wifi" : profiles.Contains(ConnectionProfile.Cellular) ? "mobile" : "";
+
+        // همون لحظه‌ی رفتن از وای‌فای به موبایل (یا برعکس): حدس آخرین اینترنت از همین نوع، تا نگهبان از سرورهایی شروع کنه که قبلاً
+        // روی همین جواب دادن، نه از سرورهای اینترنت قبلی. چند ثانیه بعد DetectAsync اینترنت واقعی رو پیدا می‌کنه.
+        public static bool Assume(string physical)
+        {
+            string key = Preferences.Default.Get("last_network_" + physical, "");
+            if (key.Length == 0 || key == NetworkKey) return false;
+            NetworkKey = key;
+            NetworkName = Preferences.Default.Get("last_network_name_" + physical, "");
+            s_detectedAt = DateTime.MinValue;
+            return true;
+        }
+
         // اگه تشخیص نشد (سرویس جواب نداد)، آخرین اینترنت شناخته‌شده؛ وگرنه تاریخچه زیر «unknown» می‌رفت و استفاده نمی‌شد
-        public static async Task DetectAsync(bool force = false)
+        public static async Task DetectAsync(bool force = false, CancellationToken token = default)
         {
             if (!force && DateTime.UtcNow - s_detectedAt < TimeSpan.FromMinutes(10)) return;
+            string physical = Physical;
             var (asn, isp) = await LookupAsync("https://ipwho.is/?fields=connection", r =>
-                r.TryGetProperty("connection", out var c) ? (Num(c, "asn"), Str(c, "isp")) : (0, null));
+                r.TryGetProperty("connection", out var c) ? (Num(c, "asn"), Str(c, "isp")) : (0, null), token);
+            if (token.IsCancellationRequested) return;
             if (asn == 0)
-                (asn, isp) = await LookupAsync("https://api.ip.sb/geoip", r => (Num(r, "asn"), Str(r, "isp") ?? Str(r, "asn_organization")));
+                (asn, isp) = await LookupAsync("https://api.ip.sb/geoip", r => (Num(r, "asn"), Str(r, "isp") ?? Str(r, "asn_organization")), token);
+            if (token.IsCancellationRequested) return;
             if (asn != 0)
             {
                 NetworkKey = $"AS{asn}";
                 NetworkName = KnownIsps.TryGetValue(asn, out var known) ? known : isp ?? "";
                 s_detectedAt = DateTime.UtcNow;
+                if (physical.Length > 0)
+                {
+                    Preferences.Default.Set("last_network_" + physical, NetworkKey);
+                    Preferences.Default.Set("last_network_name_" + physical, NetworkName);
+                }
                 Preferences.Default.Set("last_network", NetworkKey);
                 Preferences.Default.Set("last_network_name", NetworkName);
             }
@@ -126,12 +153,12 @@ namespace Derafsh.Client
             }
         }
 
-        private static async Task<(long asn, string? isp)> LookupAsync(string url, Func<JsonElement, (long, string?)> read)
+        private static async Task<(long asn, string? isp)> LookupAsync(string url, Func<JsonElement, (long, string?)> read, CancellationToken token)
         {
             try
             {
                 using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(6) };
-                using var doc = JsonDocument.Parse(await client.GetStringAsync(url));
+                using var doc = JsonDocument.Parse(await client.GetStringAsync(url, token));
                 return read(doc.RootElement);
             }
             catch { return (0, null); }

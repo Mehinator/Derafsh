@@ -57,11 +57,15 @@ namespace Derafsh.Client
             if (iranDirect) await LoadIranRangesAsync();
             string clean = CleanIp;
             ConfigService.CleanIp = clean.Length > 0 ? clean : null;
-            if (clean.Length > 0 || cleanIp != null) LoadCdnDomains();
+            // همراه اول: راه باز کلودفلر (OpenRoute)؛ cleanIp خالی («») یعنی اسکنر می‌خواد بدون هیچ کمکی مقایسه کنه
+            bool open = OpenRoute.Needed && cleanIp != "";
+            string? openIp = open && clean.Length == 0 && cleanIp == null ? await OpenRoute.IpAsync() : null;
+            if (clean.Length > 0 || cleanIp != null || open) LoadCdnDomains();
             // لیست سایت‌های خود کاربر فقط برای اتصال اصلی؛ با لیست، درخواست‌های خود برنامه از پورت جدا (XrayProc.OwnPort)
             var sites = session ? SiteRouting.Rules : null;
             if (session) XrayProc.OwnPortOpen = sites != null;
-            string json = s_service.GenerateXrayConfig(link, port, iranDirect, FragmentTls, cleanIp, sites);
+            string json = s_service.GenerateXrayConfig(link, port, iranDirect, FragmentTls, cleanIp, sites, openIp,
+                                                      open && (openIp ?? cleanIp ?? clean).Length > 0 ? OpenRoute.DecoyName : null);
 #if ANDROID
             json = await ConfigService.ResolveServerAddressAsync(json);
 #endif
@@ -91,18 +95,36 @@ namespace Derafsh.Client
         // انتخاب کرده بود youtube.com رو باز می‌کردن ولی googlevideo و ytimg رو بسته بودن، و ویدیو پخش نمی‌شد.
         public const string VideoUrl = "https://rr1---sn-4g5ednsz.googlevideo.com/generate_204";
 
-        // سرورهایی که جواب دادن، با زمان جوابشون (میلی‌ثانیه). needDownload: این‌ها علاوه بر جواب، باید یه کم هم دانلود
-        // کنن (سرورهایی که روی این اینترنت تست سرعت نشدن؛ بعضی سرورها جواب کوچک می‌دن ولی هیچی دانلود نمی‌کنن)
-        // video: googlevideo هم جواب داد (ویدیوی یوتیوب پخش می‌شه)
+        // موقع تعویض، دانلود را روی پورت آزمایشی بررسی کن تا اتصال کاربر برای امتحان هر زاپاس قطع نشود.
         public static async Task<Dictionary<string, (int ping, bool video)>> TestManyAsync(IReadOnlyList<string> links, int timeoutSeconds,
-                                                                                    ISet<string>? needDownload, CancellationToken token, string? cleanIp = null)
+                                                                                    CancellationToken token, bool verifyDownload = false, bool videoDownload = false,
+                                                                                    bool firstVerified = false, Action<string, int>? onWeak = null)
         {
             var result = new Dictionary<string, (int ping, int speed, bool youtube)>();
-            await RunAsync(await BuildAsync(links, cleanIp), async (port, link) =>
+            using var slots = new SemaphoreSlim(firstVerified ? 4 : 2);
+            using var batch = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var ct = batch.Token;
+            await RunAsync(await BuildAsync(links), async (port, link) =>
             {
-                var (ping, video) = await ProbeAsync(port, timeoutSeconds, needDownload?.Contains(link) == true, token);
+                var (ping, video) = await ProbeAsync(port, timeoutSeconds, ct, firstVerified && !videoDownload);
+                if (ping > 0 && verifyDownload)
+                {
+                    // لغو یک درخواستِ منتظر نباید نتیجهٔ موفق را در WhenAll از بین ببرد.
+                    try { await slots.WaitAsync(ct); }
+                    catch (OperationCanceledException) { return (0, 0, false); }
+                    try
+                    {
+                        if (ct.IsCancellationRequested) return (0, 0, false);
+                        bool downloads = await ConnectionGuard.DownloadOkAsync(port, videoDownload, ct);
+                        if (ct.IsCancellationRequested) return (0, 0, false);
+                        if (!downloads) { onWeak?.Invoke(link, ping); return (0, 0, false); }   // جواب می‌دهد، ولی دانلودش کند است یا می‌ایستد
+                        // دنبال سرور ویدیو: سروری که یوتیوب را بسته فقط ذخیره است؛ منتظر بقیه بمان
+                        if (firstVerified && (video || !videoDownload)) batch.Cancel();
+                    }
+                    finally { slots.Release(); }
+                }
                 return (ping, 0, video);
-            }, result, token);
+            }, result, ct);
             return result.Where(x => x.Value.ping > 0).ToDictionary(x => x.Key, x => (x.Value.ping, x.Value.youtube));
         }
 
@@ -114,13 +136,14 @@ namespace Derafsh.Client
         // سرورِ دسته (تا حدود ۳۰ ثانیه) منتظر می‌موند، حتی وقتی یه سرور سالم چند ثانیه‌ی اول جواب داده بود.
         public static async Task<Dictionary<string, (int ping, int speed, bool youtube)>> MeasureManyAsync(IReadOnlyList<string> links, CancellationToken token,
                                                                                                      Action<string, (int ping, int speed, bool youtube)>? onResult = null,
-                                                                                                     string? cleanIp = null)
+                                                                                                     string? cleanIp = null, int concurrentDownloads = 3,
+                                                                                                     Action<string, int, long>? onSlow = null)
         {
             var result = new Dictionary<string, (int ping, int speed, bool youtube)>();
-            using var speedSlots = new SemaphoreSlim(3);   // دانلودها با هم نه، تا سرعت‌ها همدیگه رو کم نشون ندن
+            using var speedSlots = new SemaphoreSlim(concurrentDownloads);
             await RunAsync(await BuildAsync(links, cleanIp), async (port, link) =>
             {
-                var r = await MeasureAsync(port, speedSlots, token);
+                var r = await MeasureAsync(port, speedSlots, token, onSlow == null ? null : (ping, bytes) => onSlow(link, ping, bytes));
                 try { onResult?.Invoke(link, r); } catch { }
                 return r;
             }, result, token);
@@ -208,7 +231,8 @@ namespace Derafsh.Client
 
         // مثل تست تکی صفحه: درخواست اول تونل رو باز می‌کنه، دوتا درخواست بعدی پینگ رو می‌دن، بعد سرعت دانلود.
         // سروری که جواب کوچک می‌ده ولی دانلود نمی‌کنه، سالم حساب نمی‌شه.
-        private static async Task<(int ping, int speed, bool youtube)> MeasureAsync(int port, SemaphoreSlim speedSlots, CancellationToken token)
+        private static async Task<(int ping, int speed, bool youtube)> MeasureAsync(int port, SemaphoreSlim speedSlots, CancellationToken token,
+                                                                                             Action<int, long>? onSlow = null)
         {
             const string url = "https://www.gstatic.com/generate_204";
             try
@@ -245,8 +269,11 @@ namespace Derafsh.Client
                 if (ping == int.MaxValue) return (0, 0, false);
                 await speedSlots.WaitAsync(token);
                 int speed;
-                try { speed = await ConnectionGuard.MeasureSpeedAsync(port, maxSeconds: 5, maxBytes: 200_000); }
+                long received;
+                try { (speed, received) = await ConnectionGuard.MeasureDownloadAsync(port, maxSeconds: 5, maxBytes: 200_000, token: token); }
                 finally { speedSlots.Release(); }
+                if (speed < MainPage.MinUsefulSpeed && received >= MainPage.SlowBytes && !token.IsCancellationRequested)
+                    try { onSlow?.Invoke(ping, received); } catch { }
                 if (speed < MainPage.MinUsefulSpeed) return (0, 0, false);   // جواب می‌ده ولی (تقریباً) دانلود نمی‌کنه: کار نمی‌کنه
                 return (ping, speed, await youtubeTask);
             }
@@ -255,25 +282,30 @@ namespace Derafsh.Client
 
         // درخواست اول کل مسیر رو باز می‌کنه (اتصال و رمزنگاری تا سرور)؛ زمانش «پینگ» این تست حساب می‌شه. همزمان googlevideo:
         // سروری که فقط اون رو باز نمی‌کنه هنوز زنده‌ست، ولی ویدیو باهاش پخش نمی‌شه
-        private static async Task<(int ping, bool video)> ProbeAsync(int port, int timeoutSeconds, bool needDownload, CancellationToken token)
+        private static async Task<(int ping, bool video)> ProbeAsync(int port, int timeoutSeconds, CancellationToken token, bool firstSuccess)
         {
+            using var probes = CancellationTokenSource.CreateLinkedTokenSource(token);
             async Task<int> Get204(string url, int seconds)
             {
                 try
                 {
                     using var client = XrayProc.SocksClient(port, TimeSpan.FromSeconds(seconds));
                     var sw = Stopwatch.StartNew();
-                    using var res = await client.GetAsync(url, token);
+                    using var res = await client.GetAsync(url, probes.Token);
                     return res.StatusCode == System.Net.HttpStatusCode.NoContent ? Math.Max(1, (int)sw.ElapsedMilliseconds) : 0;
                 }
                 catch { return 0; }
             }
             var plain = Get204("http://www.gstatic.com/generate_204", timeoutSeconds);
             var video = Get204(VideoUrl, timeoutSeconds + 2);
+            if (firstSuccess)
+            {
+                var first = await Task.WhenAny(plain, video);
+                if (await first > 0) probes.Cancel();
+            }
             int ms = await plain, videoMs = await video;
             if (ms == 0) ms = videoMs;
             if (ms == 0) return (0, false);
-            if (needDownload && await ConnectionGuard.MeasureSpeedAsync(port, maxSeconds: 3, maxBytes: 64_000) <= 0) return (0, false);
             return (ms, videoMs > 0);
         }
     }

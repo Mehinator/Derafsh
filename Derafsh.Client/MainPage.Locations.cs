@@ -128,7 +128,7 @@ namespace Derafsh.Client
             bool wasManual = !_autoServer;
             _autoServer = true;
             ConnectionGuard.Pinned = false;
-            foreach (var x in AllServers) x.IsSelected = false;
+            MarkRows(null);
             if (!isConnected) _currentServer = null;
             if (key == old && !wasManual) { RefreshLocationChips(); return; }
 

@@ -37,6 +37,13 @@ namespace Derafsh.Client
         private ParcelFileDescriptor? _tun;
         private XrayProc? _xray;
         private ConnectionGuard? _guard;
+        internal static Task<(string? ip, string? location)>? ExitLookup { get; private set; }
+        public static bool DownloadBusy => s_current?._guard?.Busy == true;
+        public static void NetworkChanged(bool betterKnown) => s_current?._guard?.NetworkChanged(betterKnown);
+        public static void ConfirmStartupDownload(string link)
+        {
+            if (CurrentLink == link) s_current?._guard?.ConfirmStartupDownload();
+        }
         private readonly SemaphoreSlim _engineLock = new(1, 1);
 
         public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
@@ -63,7 +70,7 @@ namespace Derafsh.Client
             if (config == null) return StartCommandResult.NotSticky;
             s_server = intent?.GetStringExtra("name");
             CurrentLink = intent?.GetStringExtra("link");
-            s_location = null;
+            s_location = s_trouble = null;
             Task.Run(() => StartVpn(config));
             return StartCommandResult.NotSticky;
         }
@@ -112,6 +119,7 @@ namespace Derafsh.Client
                 Hev.Start(this, hevConfig, _tun.Fd);
 
                 IsRunning = true;
+                ConnectionGuard.Log($"وصل شد: {s_server}");
                 LastError = null;
                 ShowForeground();
                 StartGuard();
@@ -129,6 +137,8 @@ namespace Derafsh.Client
         {
             _guard?.Dispose();
             _guard = null;
+            ExitLookup = null;
+            if (s_current == this) s_current = null;
             _statsTimer?.Dispose();
             _statsTimer = null;
             Hev.Stop();
@@ -138,6 +148,7 @@ namespace Derafsh.Client
             _tun = null;
             bool was = IsRunning;
             IsRunning = false;
+            if (was) ConnectionGuard.Log("اتصال بسته شد");
             try { if (OperatingSystem.IsAndroidVersionAtLeast(24)) StopForeground(StopForegroundFlags.Remove); else StopForeground(true); } catch { }   // اندروید ۶: شکل قدیمی
             if (was && notify) StateChanged?.Invoke();
         }
@@ -146,22 +157,22 @@ namespace Derafsh.Client
         private void StartGuard()
         {
             // آمار تونل: نگهبان از روی ترافیک خود برنامه‌ها می‌فهمه ویدیو ایستاده یا چیزی برنمی‌گرده
-            _guard = new ConnectionGuard(SwitchEngineAsync, () => CurrentLink, Hev.Stats);
+            _guard = new ConnectionGuard(SwitchEngineAsync, () => CurrentLink, Hev.Stats, DeviceOnline);
             _guard.Switched += (spare, reason) =>
             {
                 CurrentLink = spare.Link;
                 s_server = spare.Name;
-                s_location = null;
+                s_location = s_trouble = null;
                 UpdateNotification();
+                // صفحه و اعلان از پاسخ یک درخواست مشترک استفاده می‌کنند.
+                _ = LookupExitAsync();
                 ServerSwitched?.Invoke(spare, reason);
-                // شهر سرور تازه، برای اعلان (اگه صفحه باز باشه خودش هم می‌گیره)
-                _ = Task.Run(async () => { var (_, loc) = await ConnectionGuard.ExitLocationAsync(); if (CurrentLink == spare.Link) SetLocation(loc); });
             };
             _guard.Lost += reason =>
             {
                 // سرور انتخابی خود کاربر: عوض نمی‌شه، فقط توی اعلان
                 if (reason == ConnectionGuard.ReasonPinned) { s_location = "سرور انتخابی شما جواب نمی‌دهد"; UpdateNotification(); }
-                if (reason == ConnectionGuard.ReasonPinnedBack) { s_location = s_realLocation; UpdateNotification(); }
+                if (reason is ConnectionGuard.ReasonPinnedBack or ConnectionGuard.ReasonBack) { s_location = s_realLocation; s_trouble = null; UpdateNotification(); }
                 if (reason is ConnectionGuard.ReasonDown or ConnectionGuard.ReasonOffline or ConnectionGuard.ReasonManual)
                 {
                     s_location = reason switch
@@ -170,6 +181,13 @@ namespace Derafsh.Client
                         ConnectionGuard.ReasonManual => "سرور سالم دیگری پیدا نشد؛ روی همین سرور ماند",
                         _ => "سرور جواب نمی‌دهد؛ دنبال سرور سالم…",
                     };
+                    // «وصل است» و سرعت نه: عددها فقط درخواست‌های بی‌جواب برنامه‌ها بودند که وارد تونل می‌شدند، و کاربر فکر می‌کرد نت وصل است
+                    s_trouble = reason switch
+                    {
+                        ConnectionGuard.ReasonOffline => "درفش منتظر اینترنت است",
+                        ConnectionGuard.ReasonDown => "درفش دنبال سرور سالم است",
+                        _ => null,
+                    };
                     UpdateNotification();
                     // پیغام «پیدا نشد» چند ثانیه؛ بعد دوباره شهر همین سرور
                     if (reason == ConnectionGuard.ReasonManual)
@@ -177,6 +195,22 @@ namespace Derafsh.Client
                 }
                 ConnectionLost?.Invoke(reason);
             };
+        }
+
+        // وای‌فای، اینترنت موبایل یا کابل وصل است؟ خود VPN حساب نیست (با قطع بودن همه‌چیز هم «وصل» می‌ماند)
+        private bool DeviceOnline()
+        {
+            try
+            {
+                if (GetSystemService(ConnectivityService) is not Android.Net.ConnectivityManager manager) return true;
+#pragma warning disable CA1422   // جایگزینش (NetworkCallback) فقط خبر تغییر می‌دهد؛ اینجا وضعیت همین لحظه لازم است
+                foreach (var network in manager.GetAllNetworks())
+#pragma warning restore CA1422
+                    if (manager.GetNetworkCapabilities(network) is { } caps && caps.HasCapability(Android.Net.NetCapability.Internet)
+                        && !caps.HasTransport(Android.Net.TransportType.Vpn)) return true;
+                return false;
+            }
+            catch { return true; }
         }
 
         // فقط موتور xray عوض می‌شه؛ رابط TUN و تونل hev سر جاشون می‌مونن (همون پورت SOCKS)، پس VPN قطع نمی‌شه
@@ -211,12 +245,22 @@ namespace Derafsh.Client
         // ---------- اعلان ثابت: سرور، شهر، سرعت، «قطع اتصال» ----------
         private const int NotificationId = 1;
         private const string ChannelId = "derafsh_vpn";
+        private static string? s_trouble;   // عنوان اعلان وقتی اتصال فعلاً کار نمی‌کند
         private static string? s_server, s_location, s_realLocation;   // s_realLocation: شهر سرور، زیر پیغام‌های موقت
         private Timer? _statsTimer;
         private long _lastDown, _lastUp;
         private DateTime _lastAt;
         private string _lastPosted = "";
+        private bool _lastWasIdle;
         private static DerafshVpnService? s_current;
+
+        internal static async Task<(string? ip, string? location)> LookupExitAsync()
+        {
+            var lookup = ExitLookup = ConnectionGuard.ExitLocationAsync();
+            var result = await lookup;
+            if (IsRunning && ExitLookup == lookup) SetLocation(result.location);
+            return result;
+        }
 
         // صفحه‌ی اصلی بعد از وصل شدن، شهر و کشور سرور رو اینجا می‌ده
         public static void SetLocation(string? location)
@@ -239,12 +283,13 @@ namespace Derafsh.Client
             var n = BuildNotification("↓ 0 KB/s   ↑ 0 KB/s");
             if (OperatingSystem.IsAndroidVersionAtLeast(34)) StartForeground(NotificationId, n, ForegroundService.TypeSpecialUse);
             else StartForeground(NotificationId, n);
-            _statsTimer = new Timer(_ => UpdateNotification(), null, 1000, 1000);
+            _lastPosted = "";
+            _lastWasIdle = true;
+            _statsTimer = new Timer(_ => UpdateNotification(force: false), null, 2000, 2000);
         }
 
-        // هر ثانیه سرعت توی اعلان؛ ولی فقط وقتی صفحه روشنه (کسی نمی‌بینه، و هر اعلان تازه کار سیستم و باتریه) و فقط وقتی چیزی عوض
-        // شده (مثلاً «۰ KB/s» ثابتِ بیکاری دوباره فرستاده نمی‌شه). پیغام‌ها (s_location) همیشه.
-        private void UpdateNotification() => UpdateNotification(force: false);
+        // سرعت هر دو ثانیه در صورت تغییر و روشن بودن صفحه. تغییر وضعیت بلافاصله.
+        private void UpdateNotification() => UpdateNotification(force: true);
 
         private void UpdateNotification(bool force)
         {
@@ -253,11 +298,18 @@ namespace Derafsh.Client
             {
                 if (!force && GetSystemService(PowerService) is PowerManager pm && !pm.IsInteractive) return;
                 var (down, up) = Hev.Stats();
+                bool idle = down == _lastDown && up == _lastUp;
+                if (!force && idle && _lastWasIdle)
+                {
+                    _lastAt = DateTime.UtcNow;
+                    return;
+                }
+                _lastWasIdle = idle;
                 var now = DateTime.UtcNow;
                 double secs = Math.Max(0.2, (now - _lastAt).TotalSeconds);
                 string speed = $"↓ {Speed((down - _lastDown) / secs)}   ↑ {Speed((up - _lastUp) / secs)}";
                 (_lastDown, _lastUp, _lastAt) = (down, up, now);
-                string key = $"{s_server}|{s_location}|{speed}";
+                string key = s_trouble != null ? $"{s_trouble}|{s_location}" : $"{s_server}|{s_location}|{speed}";
                 if (!force && key == _lastPosted) return;
                 _lastPosted = key;
                 NotificationManagerCompat.From(this).Notify(NotificationId, BuildNotification(speed));
@@ -272,10 +324,10 @@ namespace Derafsh.Client
             var stop = PendingIntent.GetService(this, 1, new Intent(this, typeof(DerafshVpnService)).SetAction(ActionStop), flags);
             // «تعویض سرور» از همین اعلان، بدون باز کردن برنامه (مثلاً وسط ویدیو)
             var next = PendingIntent.GetService(this, 2, new Intent(this, typeof(DerafshVpnService)).SetAction(ActionSwitch), flags);
-            string text = string.IsNullOrEmpty(s_location) ? speed : $"{s_location}   ·   {speed}";
+            string text = s_trouble != null ? s_location ?? "" : string.IsNullOrEmpty(s_location) ? speed : $"{s_location}   ·   {speed}";
             return new NotificationCompat.Builder(this, ChannelId)
                 .SetSmallIcon(Resource.Drawable.ic_notify)!
-                .SetContentTitle(string.IsNullOrEmpty(s_server) ? "درفش وصل است" : $"درفش وصل است · {s_server}")!
+                .SetContentTitle(s_trouble ?? (string.IsNullOrEmpty(s_server) ? "درفش وصل است" : $"درفش وصل است · {s_server}"))!
                 .SetContentText(text)!
                 .SetOngoing(true)!
                 .SetOnlyAlertOnce(true)!
@@ -329,7 +381,8 @@ namespace Derafsh.Client
         {
             try
             {
-                if (_stats?.Invoke(null) is Java.Lang.Object arr)
+                using var arr = _stats?.Invoke(null);
+                if (arr != null)
                 {
                     var v = JNIEnv.GetArray<long>(arr.Handle);
                     if (v is { Length: 4 }) return (v[3], v[1]);

@@ -15,8 +15,8 @@
 
 		<ApplicationTitle>Derafsh</ApplicationTitle>
 		<ApplicationId>com.derafsh.client</ApplicationId>
-		<ApplicationDisplayVersion>1.17.0</ApplicationDisplayVersion>
-		<ApplicationVersion>31</ApplicationVersion>
+		<ApplicationDisplayVersion>1.18.0</ApplicationDisplayVersion>
+		<ApplicationVersion>32</ApplicationVersion>
 		<Version>1.7.0</Version>
 
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">12.0</SupportedOSPlatformVersion>
@@ -39,10 +39,14 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<MauiIcon Include="Resources\AppIcon\appicon.png" Color="#100F24" />
-    <MauiSplashScreen Include="Resources\Splash\splash.png" Color="#100F24" BaseSize="128,128" />
+		<!-- Android cuts the icon to its own shape and shows only the middle 72 of 108: that file has room around the art -->
+        <AndroidResource Condition="'$(TargetFramework)'=='net10.0-android'" Include="Resources\AppIcon\Android\appicon.png" Link="Resources\drawable-nodpi\derafsh_foreground.png" />
+		<MauiIcon Condition="'$(TargetFramework)'!='net10.0-android'" Include="Resources\AppIcon\appicon.png" Color="#100F24" />
+		<!-- Android 12+ fits this into 192dp and may cut it to a circle: the banner is the middle 128dp, the rest is empty.
+		     The opening screen (MainPage.xaml, OpeningView) shows the banner at the same place and size. -->
+		<MauiSplashScreen Include="Resources\Splash\splash.png" Color="#100F24" BaseSize="192,192" />
 		<MauiImage Include="Resources\Images\*" />
-		<MauiImage Update="Resources\Images\dotnet_bot.png" Resize="True" BaseSize="300,185" />
+		<MauiImage Update="Resources\Images\derafsh_logo.png" Resize="True" BaseSize="32,32" />
 		<MauiFont Include="Resources\Fonts\*" />
 		<MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
 		<!-- The config list on the day this version is built: a start when no mirror is reachable on first run -->
@@ -67,9 +71,9 @@
 	     Xray has no 32-bit Android build; its static linux-arm32-v7a build runs on Android (the app resolves the
 	     server address itself, because a Linux binary can't find Android's DNS settings). -->
 	<PropertyGroup>
-		<XrayAndroidVersion>v26.10.22</XrayAndroidVersion>
-		<XrayAndroidSha256>06707f14642255b223ef10560a011190d4bd95b6d02dfd5c183f9c022c70a1c0</XrayAndroidSha256>
-		<XrayArm32Sha256>b424c44d5a181d7e7cc73d57a34d79933e4aafca5e271b5a2168579fa192daaf</XrayArm32Sha256>
+		<XrayAndroidVersion>v26.12.22</XrayAndroidVersion>
+		<XrayAndroidSha256>95b91cc6b22114b22cf03e91856e7418d0126754d0afba656fc4cf34c4b5394a</XrayAndroidSha256>
+		<XrayArm32Sha256>a5938f32c3254c5b1d064f32db8e002ef8a54ce0052c2d8290d9143fb26c86bd</XrayArm32Sha256>
 		<HevVersion>2.19.1</HevVersion>
 		<HevSha256>107958f7a07051386248ba8dba778b63d8dcefdfb2c3665b0ee9a8c93de5f6ca</HevSha256>
 		<AndroidEngineDir>$(MSBuildProjectDirectory)\Platforms\Android</AndroidEngineDir>

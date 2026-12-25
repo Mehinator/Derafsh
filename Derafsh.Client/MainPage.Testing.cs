@@ -206,6 +206,12 @@ namespace Derafsh.Client
         // تیکه متوقف می‌کنن توی تست ۱ تا ۱۰ کیلوبایت بر ثانیه نشون می‌دادن و «سالم» حساب می‌شدن (گزارش کاربر، ۲۲ نوامبر ۲۰۲۶)؛
         // کندترین سرورهای واقعاً سالم توی تست‌های گوشی ۸۰ به بالا بودن
         public const int MinUsefulSpeed = 15;
+        // کندتر از آن، ولی واقعاً داده رد می‌کنند (نه فقط جواب کوچک): «سالم» حساب نمی‌شوند، فقط وقتی هیچ سرور سالمی پیدا نشد
+        // «اتصال» سراغ بهترینشان می‌رود. تست روی گوشی (۲۳ دسامبر ۲۰۲۶، همراه اول): همهٔ سرورهای زنده ۴ تا ۲۱ کیلوبایت بر ثانیه بودند
+        // و «اتصال» بعد از ۳ دقیقه هم وصل نشد.
+        public const int SlowBytes = 16_000;
+        private readonly Dictionary<string, (int ping, long received)> _slowCache = new();
+        private static int SlowSpeed(long received) => (int)Math.Max(1, received / 1024 / 5);   // تست دانلود ۵ ثانیه است
 
         // تست سریع TCP تا سرور، تا برای سرورهای خاموش یا فیلترشده xray بالا نیاد.
         // vmess (لینک base64) و hysteria2 (UDP) و لینک‌هایی که آدرسشون خونده نمی‌شه مستقیم با xray تست می‌شن.
@@ -257,25 +263,73 @@ namespace Derafsh.Client
             }
         }
 
-        // تست ردیف‌های لیست شخصی یا ذخیره‌شده (با باز شدن لیست فقط اون‌هایی که تو این اجرا تست نشدن)
-        private async Task TestRowsAsync(bool onlyUntested)
+        // کند ولی زنده (زیر MinUsefulSpeed): در لیست‌های خود کاربر با سرعتش دیده می‌شه، نه «کار نمی‌کند»
+        private void ShowSlowRows(IEnumerable<Server> rows)
         {
-            string list = _currentList;
-            var targets = AllServers.Select(s => s.Config).Distinct().Where(c => !onlyUntested || !_pingCache.ContainsKey(c)).ToList();
-            if (!targets.Any()) return;
+            foreach (var x in rows)
+                if (x.Ping >= NoReply && _slowCache.TryGetValue(x.Config, out var slow)) { x.Ping = slow.ping; x.Speed = SlowSpeed(slow.received); }
+        }
+
+        private CancellationTokenSource? _rowTest;
+
+        // تست ردیف‌های لیست شخصی، اشتراک یا ذخیره‌شده (با باز شدن لیست فقط اون‌هایی که تو این اجرا تست نشدن)، دسته‌ای با یه xray
+        // (ServerProbe، مثل لیست آنلاین). قبلاً هر کانفیگ xray خودش رو داشت، پنج‌تا با هم؛ برای یه اشتراک ۳۸۶تایی خیلی طول می‌کشید.
+        // false یعنی نیمه‌کاره موند: لیست یا اینترنت عوض شد، یا تست تازه‌ای جاش رو گرفت.
+        private async Task<bool> TestRowsAsync(bool onlyUntested, List<string>? only = null)
+        {
+            string list = _currentList, network = NetworkHistory.NetworkKey;
+            var targets = only ?? AllServers.Select(s => s.Config).Distinct().Where(c => !onlyUntested || !_pingCache.ContainsKey(c)).ToList();
+            if (targets.Count == 0) return true;
+            _rowTest?.Cancel();
+            var test = _rowTest = new CancellationTokenSource();
+            bool Stopped() => test.IsCancellationRequested || _currentList != list || (network != "unknown" && NetworkHistory.NetworkKey != network);
             int done = 0;
-            using var sem = new SemaphoreSlim(5);
-            await Task.WhenAll(targets.Select(async config =>
+            using var sem = new SemaphoreSlim(DiscoverBatches);
+            await Task.WhenAll(targets.Chunk(DiscoverBatch).Select(async chunk =>
             {
                 await sem.WaitAsync();
-                try { await PingSingle(config); }
-                finally { sem.Release(); done++; if (_currentList == list && !_connecting) StatusLabel.Text = $"تست {Fa(done)} از {Fa(targets.Count)}…"; }
+                var handled = new HashSet<string>();
+                void Handle(string config, (int ping, int speed, bool youtube) r)
+                {
+                    if (Stopped() || !handled.Add(config)) return;
+                    bool ok = r.ping > 0;
+                    if (ok && !r.youtube) NoYouTube.Add(config); else NoYouTube.Remove(config);
+                    _pingCache[config] = ok ? r.ping : NoReply;
+                    if (ok) { _speedCache[config] = r.speed; _slowCache.Remove(config); } else _speedCache.Remove(config);
+                    var rows = RowsOf(config).ToList();
+                    foreach (var x in rows) { x.Ping = _pingCache[config]; x.Speed = ok ? r.speed : -1; x.IsPinging = false; }
+                    ShowSlowRows(rows);
+                    NetworkHistory.Record(config, ok, Math.Max(0, r.speed));
+                    done++;
+                    if (!_connecting) StatusLabel.Text = $"تست {Fa(done)} از {Fa(targets.Count)}…";
+                }
+                try
+                {
+                    if (Stopped()) return;
+                    foreach (var config in chunk) { _slowCache.Remove(config); foreach (var x in RowsOf(config)) x.IsPinging = true; }
+                    Dictionary<string, (int ping, int speed, bool youtube)> results;
+                    try
+                    {
+                        results = await ServerProbe.MeasureManyAsync(chunk, test.Token, (c, r) => MainThread.BeginInvokeOnMainThread(() => Handle(c, r)),
+                                                                     concurrentDownloads: isConnected ? 1 : 3,
+                                                                     onSlow: (c, ping, bytes) => MainThread.BeginInvokeOnMainThread(() => { if (!Stopped()) _slowCache[c] = (ping, bytes); }));
+                    }
+                    catch { results = new(); }
+                    foreach (var config in chunk) Handle(config, results.GetValueOrDefault(config));
+                }
+                finally
+                {
+                    foreach (var config in chunk) foreach (var x in RowsOf(config)) x.IsPinging = false;
+                    sem.Release();
+                }
             }));
-            if (_currentList != list) return;   // کاربر وسط تست لیست دیگه‌ای رو باز کرده
+            if (Stopped()) return false;
+            NetworkHistory.Save();
             // ردیف‌ها فقط یه بار، آخر تست، مرتب می‌شن (وسط تست جابه‌جا نمی‌شن)
             ResortList();
             if (!_connecting) ShowTestSummary();
             UpdateHome();
+            return true;
         }
 
         // ---------- تست خودکار لیست آنلاین ----------
@@ -287,6 +341,15 @@ namespace Derafsh.Client
         // شدن آروم (یه دسته در هر لحظه) ادامه پیدا می‌کنه. ۱.۱۴.۰ تا ۸ سالم می‌رفت: نگهبان زاپاس کمتری داشت و وقتی همون چندتا روی
         // همراه اول می‌مردن، «سرور مناسبی پیدا نشد» می‌اومد (گزارش ۷ دسامبر ۲۰۲۶). مثل ۱.۱۳، ۲۰ و ۵.
         private const int TargetWorking = 20, TargetFast = 5, DiscoverBatch = 24;
+        // تست مرحله‌ای: اول ۲۰ تای بهترِ همین اینترنت (تنها، پس زودتر تمام می‌شود)، بعد تا ۱۰۰، بعد بقیه. «اتصال» بعد از مرحلهٔ اول
+        // بهترین پیدا شده را برمی‌دارد، حتی کند، و بقیه بعد از وصل شدن در پس‌زمینه تست می‌شوند (۲۳ دسامبر ۲۰۲۶)
+        private const int FirstStage = 20, SecondStage = 100;
+        private bool _firstStageDone;
+
+        private static IEnumerable<string[]> Stages(List<string> queue) =>
+            queue.Take(FirstStage).Chunk(FirstStage)
+                 .Concat(queue.Skip(FirstStage).Take(SecondStage - FirstStage).Chunk(DiscoverBatch))
+                 .Concat(queue.Skip(SecondStage).Chunk(DiscoverBatch));
         private const string BackgroundTestText = "سرورهای دیگر در پس‌زمینه تست می‌شوند";
         // وصلیم: همین‌قدر سالم (سرور فعلی و ۵ زاپاس، یکی سریع) برای نگهبان بسه؛ بین دسته‌ها ۲۰ ثانیه مکث؛ و با صفحه‌ی خاموش هیچ.
         // نگهبان خودش هر وقت لازم شد از بقیه‌ی لیست سرور سالم پیدا می‌کنه. روی همراه اول (۳٪ سالم) هر هدف بزرگ‌تری یعنی تست تقریباً
@@ -313,16 +376,82 @@ namespace Derafsh.Client
         private int _fullScanGen = -1;   // تست همه‌ی لیست (allLocations) که الان در جریانه؛ با قطع اتصال می‌ایسته
         private bool _discovering, _discoveryDone;   // _discoveryDone: یه بار تست تا آخر رفته (قبلش «هیچی جواب نداد» نشون داده نمی‌شه)
         private int _discoverGen;
+        private CancellationTokenSource? _discoveryCts;
         private ServerGroup? _onlineGroup;
         private Dictionary<string, string> _cloudSources = new();
+
+        // صف زاپاس‌ها از سرورهایی که دفعه‌های قبل روی همین اینترنت سالم و سریع بودن (نگهبان قبل از رفتن دوباره تستشون می‌کنه)
+        private int WriteKnownPool(IEnumerable<string>? cloud = null)
+        {
+            var known = new List<ConnectionGuard.Candidate>();
+            if (_autoServer && !RequireGemini)
+            {
+                string? current = CurrentLink();
+                cloud ??= _configService.ParseFile(CloudPath, false).Select(s => s.Config).Distinct().Where(Locations.Matches);
+                if (OwnServerLink() is { } own) cloud = cloud.Prepend(own).Distinct();
+                known = cloud.Where(c => c != current && NetworkHistory.Score(c) > 0 && NetworkHistory.LastSpeed(c) >= OkSpeed)
+                             .OrderByDescending(NetworkHistory.Score).Take(8)
+                             .Select(c => new ConnectionGuard.Candidate(_configService.CreateServerObj(c, false)?.City ?? "", c, NetworkHistory.LastSpeed(c)))
+                             .ToList();
+            }
+            ConnectionGuard.WritePool(known);
+            return known.Count;
+        }
+
+        // ---------- سرورهای هر اینترنت، جدا ----------
+        // نتیجه‌ی تست‌های هر اینترنت تا یک ساعت نگه داشته می‌شه؛ وقتی کاربر بین وای‌فای و موبایل جابه‌جا می‌شه، لیست سالم‌های همون
+        // اینترنت همون لحظه برمی‌گرده، نه بعد از یه تست تازه. قبل از رفتن به هر سرور باز هم دانلودش تست می‌شه.
+        private sealed record NetworkResults(DateTime At, Dictionary<string, int> Pings, Dictionary<string, int> Speeds, List<string> NoYouTube);
+        private readonly Dictionary<string, NetworkResults> _networkResults = new();
+
+        // از اینترنت oldKey به NetworkHistory.NetworkKey: نتیجه‌ها، لیست صفحه و صف نگهبان. notifyGuard: نگهبان هم همین حالا خبر بشه
+        private void ShowNetworkServers(string oldKey, bool notifyGuard)
+        {
+            _discoverGen++;   // تست در جریان مال اینترنت قبلیه؛ به اسم این یکی ثبت نشه
+            _discoveryCts?.Cancel();
+            _discovering = _discoveryDone = _firstStageDone = false;
+            _retryRound = 0;
+            if (oldKey != "unknown" && _pingCache.Values.Any(p => p is > 0 and < NoReply))
+                _networkResults[oldKey] = new(DateTime.UtcNow, new(_pingCache), new(_speedCache), NoYouTube.ToList());
+            _pingCache.Clear();
+            _speedCache.Clear();
+            _slowCache.Clear();
+            NoYouTube.Clear();
+            if (_networkResults.TryGetValue(NetworkHistory.NetworkKey, out var saved) && DateTime.UtcNow - saved.At < TimeSpan.FromHours(1))
+            {
+                foreach (var (c, p) in saved.Pings) if (p is > 0 and < NoReply) _pingCache[c] = p;
+                foreach (var (c, s) in saved.Speeds) _speedCache[c] = s;
+                foreach (var c in saved.NoYouTube) NoYouTube.Add(c);
+            }
+            if (isConnected)
+            {
+                string? current = CurrentLink();
+                int ready = WorkingServers().Count(s => s.Config != current);
+                if (ready > 0) UpdatePool(); else ready = WriteKnownPool();
+                bool currentFits = current != null && (_speedCache.GetValueOrDefault(current, 0) >= OkSpeed
+                    || (NetworkHistory.Score(current) > 0 && NetworkHistory.LastSpeed(current) >= OkSpeed));
+                if (notifyGuard) NotifyGuardNetworkChanged(betterKnown: _autoServer && ready > 0 && !currentFits);
+            }
+            LoadConfigs();
+            UpdateOnlineHeader();
+            UpdateEmptyState();
+            UpdateHome();
+        }
 
         // fresh: نتیجه‌های قبلی کانفیگ‌های آنلاین پاک می‌شن و همه از نو تست می‌شن («تست دوباره»)
         // allLocations: کل لیست، همه‌ی مکان‌ها و تا ته (صفحه‌ی «مکان سرور» تا فقط مکان‌های سالم رو نشون بده)
         private async Task DiscoverAsync(bool fresh, bool allLocations = false)
         {
+            _discoveryCts?.Cancel();
+            _discoveryCts?.Dispose();
+            var discovery = _discoveryCts = new CancellationTokenSource();
+            var token = discovery.Token;
+            _firstStageDone = false;
             int gen = ++_discoverGen;   // اجرای قبلی (اگه هنوز در جریانه) دیگه ردیف اضافه نمی‌کنه
             if (allLocations) _fullScanGen = gen;
             var cloud = _configService.ParseFile(CloudPath, false).Select(s => s.Config).Distinct().Where(c => allLocations || Locations.Matches(c)).ToList();
+            string? own = OwnServerLink();
+            if (own != null) { cloud.Remove(own); cloud.Insert(0, own); }
             if (cloud.Count == 0)
             {
                 // توی مکان انتخابی سروری نیست (یا هنوز لیستی نیست): تست تموم‌شده حساب می‌شه تا «اتصال» منتظر نمونه
@@ -335,22 +464,31 @@ namespace Derafsh.Client
             }
             if (fresh)
             {
-                foreach (var c in cloud) _pingCache.Remove(c);
+                foreach (var c in cloud) { _pingCache.Remove(c); _slowCache.Remove(c); }
                 LoadConfigs();
             }
 
             // از همین الان «در حال تست»؛ وگرنه «اتصال» که منتظر تسته، تا جواب پیدا کردن اینترنت (پایین) یه تست دیگه راه می‌انداخت
             _discovering = true;
             // کدوم اینترنت؟ تا سرورهایی که روی همین اینترنت خوب بودن اول تست بشن
-            await NetworkHistory.DetectAsync();
+            await NetworkHistory.DetectAsync(token: token);
             if (gen != _discoverGen) return;   // یه تست تازه‌تر (مثلاً با مکان دیگه) جاش رو گرفت
             var favs = ReadFavorites();
             // ستاره‌دارها، بعد اون‌هایی که روی همین اینترنت قبلاً کار کردن، بعد بقیه (لیست از جدید به قدیمه)؛
             // اون‌هایی که اخیراً روی همین اینترنت جواب ندادن آخر صف
+            // همراه اول: پشت‌کلودفلرها جلوتر، چون با راه باز (OpenRoute) تنها سرورهای سریع لیست‌ان. نتیجه‌های قدیمی‌شون (قبل از این
+            // راه) بد بود و آخر صف می‌موندن؛ وصل شدن اول روی یه سرور کند می‌رفت (۲۴ دسامبر ۲۰۲۶: حدود یه دقیقه)
+            bool open = OpenRoute.Needed;
+            if (open) SessionConfig.LoadCdnDomains();
             var queue = cloud.Where(c => !_pingCache.ContainsKey(c))
-                             .OrderByDescending(c => favs.Contains(FavKey(c)))
+                             .OrderByDescending(c => c == own)
+                             .ThenByDescending(c => favs.Contains(FavKey(c)))
+                             .ThenByDescending(c => open && ConfigService.GoesThroughCloudflare(c))
                              .ThenByDescending(c => Math.Round(NetworkHistory.Score(c) + CommunityReports.Score(c)))
                              .ToList();
+            // بعد از تغییر شبکه، تا پایان اولین دسته منتظر نمان. نتایج قبلی همین اینترنت
+            // فقط برای اولویت تست مجدد هستند و هر جایگزین باید دانلود را دوباره پاس کند.
+            if (isConnected && !allLocations && _pingCache.Count == 0) WriteKnownPool(queue);
             int found = cloud.Count(c => _pingCache.TryGetValue(c, out var p) && p is > 0 and < NoReply);
             int fast = cloud.Count(c => _pingCache.TryGetValue(c, out var p) && p is > 0 and < NoReply && _speedCache.GetValueOrDefault(c, -1) >= VideoSpeed);
             int planned = queue.Count, done = 0;
@@ -373,15 +511,36 @@ namespace Derafsh.Client
                 bool Enough() => !allLocations && (isConnected
                     ? !_autoServer || !ScreenOn() || (found >= SparesWhenConnected && fast >= FastSparesWhenConnected)
                     : found >= TargetWorking && fast >= TargetFast);
-                foreach (var chunk in queue.Chunk(DiscoverBatch))
+                foreach (var chunk in Stages(queue))
                 {
+#if ANDROID
+                    // برنامه بسته و وصل هم نیستیم: ۲۴ دسامبر ۲۰۲۶ اندروید درفش را به خاطر همین تست در پس‌زمینه (مصرف زیاد CPU) بست
+                    if (_pagePaused && !isConnected && !_connecting) { stoppedEarly = _discoveryPaused = true; break; }
+#endif
                     if (gen != _discoverGen || Enough()) { stoppedEarly = true; break; }
                     await sem.WaitAsync();
                     // وصلیم (از اول، یا وسط همین تست وصل شدیم): یه دسته در هر لحظه و بینشون مکث، تا پهنای باند کاربر رو نگیره
                     while (isConnected && running.Any(t => !t.IsCompleted)) await Task.WhenAny(running.Where(t => !t.IsCompleted));
-                    if (isConnected && running.Count > 0) await Task.Delay(PauseWhenConnected);
+                    try
+                    {
+                        if (isConnected && running.Count > 0) await Task.Delay(PauseWhenConnected, token);
+#if ANDROID
+                        while (gen == _discoverGen && isConnected && !allLocations && !Enough() && DerafshVpnService.DownloadBusy)
+                            await Task.Delay(2000, token);
+#endif
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        sem.Release();
+                        break;
+                    }
                     if (gen != _discoverGen || Enough()) { sem.Release(); stoppedEarly = true; break; }
                     running.Add(TestBatch(chunk));
+                    if (running.Count == 1)
+                    {
+                        await running[0];
+                        if (gen == _discoverGen) _firstStageDone = true;
+                    }
                 }
                 await Task.WhenAll(running);
 
@@ -391,33 +550,49 @@ namespace Derafsh.Client
                     var handled = new HashSet<string>();
                     void Handle(string config, (int ping, int speed, bool youtube) r)
                     {
-                        if (!handled.Add(config)) return;
+                        if (gen != _discoverGen || token.IsCancellationRequested || !handled.Add(config)) return;
                         var (ping, speed, youtube) = r;
                         bool ok = ping > 0;
                         if (ok && !youtube) NoYouTube.Add(config); else NoYouTube.Remove(config);
                         _pingCache[config] = ok ? ping : NoReply;
+                        if (ok) _slowCache.Remove(config);
                         if (ok) _speedCache[config] = speed; else _speedCache.Remove(config);
                         foreach (var x in RowsOf(config)) { x.Ping = _pingCache[config]; x.Speed = ok ? speed : -1; }
-                        NetworkHistory.Record(config, ok, Math.Max(0, speed));
-                        CommunityReports.Add(config, ok, Math.Max(0, speed));   // فقط لیست آنلاین؛ صف تست از همونه
+                        // کند هم «جواب داد» ثبت می‌شود تا دفعهٔ بعد جزو ۲۰ تای اول باشد، نه ته صف
+                        if (!ok && _slowCache.TryGetValue(config, out var slow)) NetworkHistory.Record(config, true, Math.Min(MinUsefulSpeed - 1, SlowSpeed(slow.received)));
+                        else NetworkHistory.Record(config, ok, Math.Max(0, speed));
+                        if (config != own) CommunityReports.Add(config, ok, Math.Max(0, speed));   // فقط لیست آنلاین؛ آدرس سرور شخصی هیچ‌وقت
                         done++;
-                        if (gen != _discoverGen) return;
                         if (ok)
                         {
                             found++;
                             if (speed >= VideoSpeed) fast++;
-                            if (Locations.Matches(config)) AddOnlineRow(config);   // پیدا شده‌ها پایین لیست؛ مرتب‌سازی فقط یه بار، آخر کار
+                            if (isConnected && _autoServer && speed >= OkSpeed && found <= SparesWhenConnected)
+                                UpdatePool();
+                            if (config != own && Locations.Matches(config)) AddOnlineRow(config);   // پیدا شده‌ها پایین لیست؛ مرتب‌سازی فقط یه بار، آخر کار
                             if (!_connecting && !isConnected) UpdateHome();
                         }
-                        if (_connecting) return;
-                        if (!isConnected)
-                            StatusLabel.Text = $"در حال پیدا کردن سرورهای سالم روی این اینترنت · {Fa(found)} پیدا شد، {Fa(fast)} تا سریع · {Fa(done)} از {Fa(planned)} تست شد";
+                        // پس از تأمین زاپاس‌ها دانلودهای باقیمانده را هم متوقف کن.
+                        // Handle نتایج لغوشده را خرابی سرور ثبت نمی‌کند.
+                        if (isConnected && Enough())
+                        {
+                            stoppedEarly = true;
+                            discovery.Cancel();
+                        }
+                        if (_connecting && isConnected) return;
+                        if (!isConnected)   // وسط «اتصال» هم؛ قبلاً شمارنده همان‌جا می‌ایستاد و انگار برنامه گیر کرده بود
+                            StatusLabel.Text = $"در حال پیدا کردن سرورهای سالم روی این اینترنت · {Fa(found)} پیدا شد، {Fa(fast)} تا سریع{(_slowCache.Count > 0 ? $"، {Fa(_slowCache.Count)} تا کند" : "")} · {Fa(done)} از {Fa(planned)} تست شد";
                         // وصلیم: پیشرفت تست پس‌زمینه پیغام‌های مهم‌تر (مثلاً «… قطع شد؛ خودکار به … رفت») رو پاک نکنه
                         else if (StatusLabel.Text.Length == 0 || StatusLabel.Text.StartsWith(BackgroundTestText))
                             StatusLabel.Text = $"{BackgroundTestText} · {Fa(found)} سالم · {Fa(done)} از {Fa(planned)}";
                     }
                     Dictionary<string, (int ping, int speed, bool youtube)> results;
-                    try { results = await ServerProbe.MeasureManyAsync(chunk, CancellationToken.None, (c, r) => MainThread.BeginInvokeOnMainThread(() => Handle(c, r))); }
+                    try { results = await ServerProbe.MeasureManyAsync(chunk, token, (c, r) => MainThread.BeginInvokeOnMainThread(() => Handle(c, r)),
+                                                                     concurrentDownloads: isConnected ? 1 : 3,
+                                                                     onSlow: (c, ping, bytes) => MainThread.BeginInvokeOnMainThread(() =>
+                                                                     {
+                                                                         if (gen == _discoverGen && !token.IsCancellationRequested) _slowCache[c] = (ping, bytes);
+                                                                     })); }
                     catch { results = new(); }
                     finally { sem.Release(); }
                     foreach (var config in chunk) Handle(config, results.GetValueOrDefault(config));
@@ -437,6 +612,7 @@ namespace Derafsh.Client
                     NetworkHistory.Save();
                     CommunityReports.Save();
                     if (isConnected) _ = CommunityReports.SendAsync();
+                    if (found == 0 && _slowCache.Count > 0 && _currentList == ListOnline) LoadConfigs();   // ردیف سرورهای کند
                     ResortList();
                     UpdateOnlineHeader();
                     UpdateEmptyState();
@@ -472,7 +648,7 @@ namespace Derafsh.Client
             if (_retryRound >= RetryMinutes.Length) return;
             int minutes = RetryMinutes[_retryRound++];
             var cts = _retryCts = new CancellationTokenSource();
-            StatusLabel.Text = $"فعلاً هیچ سروری روی این اینترنت جواب نداد{ListAgeSuffix()}. {Fa(minutes)} دقیقه‌ی دیگر با لیست تازه خودکار دوباره امتحان می‌شود.";
+            StatusLabel.Text = (_slowCache.Count > 0 ? "فعلاً فقط سرورهای کند جواب دادند؛ برای پیام می‌توانید وصل شوید." : $"فعلاً هیچ سروری روی این اینترنت جواب نداد{ListAgeSuffix()}.") + $" {Fa(minutes)} دقیقه‌ی دیگر با لیست تازه خودکار دوباره امتحان می‌شود.";
             _ = Task.Delay(TimeSpan.FromMinutes(minutes), cts.Token).ContinueWith(t =>
             {
                 if (t.IsCanceled) return;
@@ -514,10 +690,11 @@ namespace Derafsh.Client
         private void UpdateOnlineHeader()
         {
             if (_onlineGroup == null) return;
-            int n = _onlineGroup.Count(x => x.Ping is > 0 and < NoReply);
+            int n = _onlineGroup.Count(x => x.Ping is > 0 and < NoReply && !_slowCache.ContainsKey(x.Config));
+            int slow = _onlineGroup.Count(x => x.Ping is > 0 and < NoReply) - n;
             string where = Locations.Selected.Length > 0 ? $"  ·  {Locations.Describe(Locations.Selected)}" : "";
             string age = ListAgeSuffix();   // « (لیست ۳ ساعت پیش تازه شده)» → «  ·  لیست ۳ ساعت پیش تازه شده»
-            _onlineGroup.Name = $"آنلاین{where}  ·  {Fa(n)} سرور سالم روی این اینترنت"
+            _onlineGroup.Name = $"آنلاین{where}  ·  {Fa(n)} سرور سالم{(slow > 0 ? $" و {Fa(slow)} کند" : "")} روی این اینترنت"
                                 + (_discovering ? "  ·  در حال تست…" : age.Length > 0 ? "  ·  " + age.Trim().Trim('(', ')') : "");
         }
 

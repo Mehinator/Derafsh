@@ -42,8 +42,12 @@ namespace Derafsh.Client
             if (_currentServer != null)
             {
                 // سرور قبلی دیگه خودکار انتخاب نمی‌شه؛ فقط قطعی واقعی توی حافظه‌ی این اینترنت «بد» ثبت می‌شه
-                _pingCache[_currentServer.Config] = NoReply;
-                foreach (var x in RowsOf(_currentServer.Config)) x.Ping = NoReply;
+                // (اینترنت عوض شده: سرور قبلی خراب نبود، فقط مال اینترنت قبلی بود)
+                if (reason != ConnectionGuard.ReasonNetwork)
+                {
+                    _pingCache[_currentServer.Config] = NoReply;
+                    foreach (var x in RowsOf(_currentServer.Config)) x.Ping = NoReply;
+                }
                 if (reason == ConnectionGuard.ReasonDown)
                 {
                     NetworkHistory.Record(_currentServer.Config, ok: false);
@@ -54,19 +58,24 @@ namespace Derafsh.Client
             if (next != null)
             {
                 _currentServer = next;
-                if (!_autoServer) foreach (var x in AllServers) x.IsSelected = x.Config == next.Config;
+                if (!_autoServer) MarkRows(next.Config);
             }
             Preferences.Default.Set("connected_name", spare.Name);
             SetConnState(ConnState.Connected, Q(spare.Name));
             StatusLabel.Text = reason switch
             {
                 ConnectionGuard.ReasonManual => $"به سرور {Q(spare.Name)} رفتید",
+                ConnectionGuard.ReasonNetwork => $"اینترنت عوض شد؛ به {Q(spare.Name)} رفت که روی این اینترنت خوب بوده",
                 ConnectionGuard.ReasonSlow => $"{Q(oldName)} کند شده بود؛ خودکار به {Q(spare.Name)} رفت",
                 ConnectionGuard.ReasonVideo => $"{Q(oldName)} ویدیو را رد نمی‌کرد؛ خودکار به {Q(spare.Name)} رفت",
                 _ => $"{Q(oldName)} قطع شد؛ خودکار به {Q(spare.Name)} رفت و وصل ماندید",
             };
             UpdateHome();
             UpdatePool();
+#if ANDROID
+            if (DerafshVpnService.ExitLookup is { } lookup)
+                _ = ShowAndroidExitAsync(spare.Link, spare.Name, lookup);
+#else
             _ = Task.Run(async () =>
             {
                 var (ip, location) = await ConnectionGuard.ExitLocationAsync();
@@ -76,6 +85,7 @@ namespace Derafsh.Client
                         SetConnState(ConnState.Connected, $"{Q(spare.Name)}  ·  {location}  ·  IP {ip}");
                 });
             });
+#endif
         }
 
         private string? _pinnedNotice;
@@ -88,6 +98,9 @@ namespace Derafsh.Client
                 case ConnectionGuard.ReasonSlow:
                 case ConnectionGuard.ReasonVideo:
                     return;   // زاپاس بهتری جواب نداد؛ روی همین سرور می‌مونه
+                case ConnectionGuard.ReasonBack:
+                    StatusLabel.Text = "";
+                    return;
                 case ConnectionGuard.ReasonOffline:
                     StatusLabel.Text = "اینترنت دستگاه قطع است. درفش منتظر می‌ماند و وقتی اینترنت برگشت، خودش سرور سالم پیدا می‌کند.";
                     return;

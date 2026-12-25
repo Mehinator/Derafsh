@@ -84,6 +84,7 @@ namespace Derafsh.Client
             if (list == null) return;
             var rows = list.Configs.Select(c => _configService.CreateServerObj(c, false)).OfType<Server>().ToList();
             Decorate(rows, _cloudSources, favs);
+            ShowSlowRows(rows);
             ServerGroups.Add(new ServerGroup($"{Q(list.Name)}  ·  {Fa(rows.Count)} سرور  ·  ذخیره‌شده {PersianDate(list.Saved)}", Ordered(rows)) { SavedListName = list.Name });
         }
 

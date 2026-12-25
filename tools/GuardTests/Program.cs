@@ -1,0 +1,466 @@
+using System.Net;
+using Derafsh.Client;
+
+// The linked guard runs unchanged. Network, engine, storage and UI services are fakes.
+using var temp = new TemporaryDirectory();
+int passed = 0;
+void Check(bool ok, string msg)
+{
+    if (!ok) throw new Exception(msg);
+    Console.WriteLine("OK " + msg);
+    passed++;
+}
+
+await OwnServerTests.RunAsync(Check, File.ReadAllText("Derafsh.Client/Resources/Raw/own_server.js"));
+if (args.Contains("own")) return;   // dotnet run --project tools/GuardTests -- own
+
+foreach (var (cf, cdn, video, replacement) in new[]
+{
+    (600_000, 0, true, true),
+    (0, 147_088, true, true),
+    (0, 145_164, true, true),
+    (0, 38_000, false, false),
+    (48_000, 147_088, false, false),
+    (190_000, 147_088, false, true),
+    (0, 0, false, false)
+})
+{
+    Handler.CloudflareBytes = cf;
+    Handler.FallbackBytes = cdn;
+    Check(await ConnectionGuard.DownloadOkAsync(1, true, default) == video, $"video {cf}/{cdn}");
+    Check(await ConnectionGuard.DownloadOkAsync(1, false, default) == replacement, $"download {cf}/{cdn}");
+}
+Handler.CloudflareBytes = 48000;
+Check(await ConnectionGuard.MeasureSpeedAsync(1) == 0, "truncated download excluded");
+Handler.FallbackBytes = 147088;
+int previousFallbacks = Handler.FallbackCalls;
+Check(await ConnectionGuard.MeasureSpeedAsync(1) == 0, "short burst cannot inherit CDN speed");
+Check(Handler.FallbackCalls == previousFallbacks, "no wasted second request on partial download");
+Handler.CloudflareBytes = 0;
+Check(await ConnectionGuard.MeasureSpeedAsync(1) > 0, "CDN still used on unreachable primary");
+Check(ConnectionGuard.SegmentCostMs(300, 800) < ConnectionGuard.SegmentCostMs(80, 160), "prefer faster estimated segment delivery");
+Check(ConnectionGuard.SegmentCostMs(70, 250) < ConnectionGuard.SegmentCostMs(850, 270), "account for long setup delay");
+Check(ConnectionGuard.SegmentCostMs(80, -1) == ConnectionGuard.SegmentCostMs(80, 0), "missing speed handled");
+Handler.FallbackBytes = 0;
+Handler.CloudflareBytes = 600000;
+Check(await ConnectionGuard.MeasureSpeedAsync(1) > 150, "full speed accepted");
+Check((await ConnectionGuard.MeasureDownloadAsync(1, 6, 600000)).received == 600000, "startup download byte count");
+Check(await ConnectionGuard.MeasureSpeedAsync(1, token: new CancellationToken(true)) == 0, "cancelled speed excluded");
+ConnectionGuard.WritePool(new[] { new ConnectionGuard.Candidate("other", "https://other.invalid", 200) });
+foreach (var mode in new[] { "down", "resumed", "slow", "video", "manual", "pinned", "network", "badSpare", "concurrent" })
+{
+    long rx = 0;
+    int switches = 0;
+    ConnectionGuard.Pinned = mode == "pinned" || mode == "manual";
+    Handler.Block = mode == "badSpare";
+    using var guard = new ConnectionGuard(s =>
+    {
+        switches++;
+        return Task.FromResult(true);
+    }, () => "https://example.invalid", () => (rx, 0L));
+    XrayProc.OnProbe = () =>
+    {
+        if (mode == "network") guard.NetworkChanged();
+        if (mode == "concurrent") Check(!guard.SwitchToNextAsync("manual").Result, "no second switch");
+        if (mode is "resumed" or "slow" or "video" or "manual") rx = 2_000_000;
+    };
+    await guard.SwitchToNextAsync(mode is "resumed" or "pinned" or "network" or "concurrent" ? "down" : mode == "badSpare" ? "video" : mode, before: 0);
+    Check(switches == (mode is "down" or "manual" or "concurrent" ? 1 : 0), mode + " restarts=" + switches);
+}
+ConnectionGuard.Pinned = false;
+ConnectionGuard.WritePool(new[]
+{
+    new ConnectionGuard.Candidate("slow", "https://slow.invalid", 20),
+    new ConnectionGuard.Candidate("other", "https://fast.invalid", 400),
+    new ConnectionGuard.Candidate("mid", "https://mid.invalid", 190)
+});
+long incoming = 0;
+string? selected = null;
+using (var guard = new ConnectionGuard(s =>
+{
+    selected = s.Name;
+    return Task.FromResult(true);
+}, () => "https://example.invalid", () => (incoming, 0L)))
+{
+    XrayProc.OnProbe = () =>
+    {
+        Thread.Sleep(4000);
+        incoming = 145_000;
+    };
+    await guard.SwitchToNextAsync("video", before: 0);
+    Check(selected == "other", "multiple incomplete bursts do not cancel failover");
+    Check(XrayProc.BatchSize is >= 2 and <= 4, "fast candidates first");
+    Check(Handler.VideoDownload, "full video check for replacement");
+}
+XrayProc.OnProbe = null;
+var start = DateTime.UtcNow;
+bool Due(int elapsed, int? waiting, bool active = true) =>
+    ConnectionGuard.ShouldCheckVideo(start.AddSeconds(elapsed), start.AddSeconds(120), start,
+        waiting.HasValue ? start.AddSeconds(elapsed - waiting.Value) : DateTime.MaxValue, active, false, 0);
+Check(!Due(150, null), "idle buffer gap needs no video check");
+Check(!Due(60, 1), "short wait ignored");
+Check(!Due(29, 10), "limit early probes");
+Check(!Due(60, 8, false), "no recent active download");
+Check(Due(30, 4), "sustained stall checked before two minutes");
+Check(Due(120, 1, false), "normal check due");
+var retry = start.AddSeconds(ConnectionGuard.VideoRetrySeconds);
+Check(!ConnectionGuard.ShouldCheckVideo(start.AddSeconds(1), retry, start, DateTime.MaxValue, false, false, 1), "space retries");
+Check(ConnectionGuard.ShouldCheckVideo(start.AddSeconds(2), retry, start, DateTime.MaxValue, false, false, 1), "retry after two seconds");
+
+// Hold one download and queue two more. The other download succeeds only after all small probes started.
+string[] links = ["https://a.invalid", "https://b.invalid", "https://c.invalid", "https://d.invalid"];
+Handler.Race = true;
+var timer = System.Diagnostics.Stopwatch.StartNew();
+using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4)))
+{
+    var found = await ServerProbe.TestManyAsync(links, 6, timeout.Token, true, true, firstVerified: true);
+    Check(found.Count == 1 && found.ContainsKey(links[1]), "verified download wins with blocked peers");
+    Check(Handler.Cancelled > 0 && !timeout.IsCancellationRequested, "cancel competing download before timeout");
+    Check(Handler.Downloads <= 4, "queued probes never start downloads");
+    Console.WriteLine($"Race completed after {timer.ElapsedMilliseconds} ms");
+}
+Handler.Race = false;
+Check((await ServerProbe.TestManyAsync(links, 6, default, true, true)).Count == links.Length, "ordinary batch retains all results");
+Handler.CloudflareBytes = 48000;
+Check((await ServerProbe.TestManyAsync(links, 6, default, true, true, firstVerified: true)).Count == 0, "no winner on truncated downloads");
+Check(XrayProc.Reserved == 0, "probe ports released");
+// Run the live loop, including the network-change timer, with a route that stalls at 48 KB.
+var switched = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+Handler.ActiveFailures = 0;
+Handler.CloudflareBytes = 600000;
+Handler.StallActive = true;
+Handler.DelayConfirmation = true;
+int searches = 0;
+bool overlapped = false;
+XrayProc.OnProbe = () => { searches++; overlapped |= Handler.Confirming; };
+using (var guard = new ConnectionGuard(s =>
+{
+    Handler.StallActive = false;
+    return Task.FromResult(true);
+}, () => "https://old.invalid", () => (0L, 0L)))
+{
+    guard.Switched += (s, reason) => switched.TrySetResult(reason);
+    await Task.Delay(250);
+    guard.ConfirmStartupDownload();
+    timer.Restart();
+    guard.NetworkChanged();
+    var reason = await switched.Task.WaitAsync(TimeSpan.FromSeconds(16));
+    Check(reason == ConnectionGuard.ReasonVideo, "network change triggers video recovery");
+    Check(Handler.ActiveFailures == 1, "one stalled download is enough right after a network change");
+    Check(timer.ElapsedMilliseconds < 6000, "fast recovery after a network change");
+    Check(searches == 1 && !overlapped, "one search, no speculative traffic");
+    Console.WriteLine($"Simulated recovery after {timer.ElapsedMilliseconds} ms");
+}
+XrayProc.OnProbe = null;
+Handler.DelayConfirmation = false;
+Handler.CloudflareBytes = 600000;
+var healthy = await ConnectionGuard.CheckVideoAsync(true, default);
+Check(healthy.download && healthy.youtube, "healthy route passes both checks");
+Handler.BlockYouTubePorts = [1];
+var noYouTube = await ConnectionGuard.CheckVideoAsync(true, default);
+Check(noYouTube.download && !noYouTube.youtube, "download works but YouTube is blocked");
+// the first server to finish has YouTube blocked: the search keeps waiting for one that opens it
+Handler.BlockYouTubePorts = [101];
+var both = await ServerProbe.TestManyAsync(links[..2], 6, default, true, true, firstVerified: true);
+Check(both.TryGetValue(links[1], out var yt) && yt.video, "video search does not stop at a YouTube-blocked server");
+Handler.BlockYouTubePorts = [];
+await RouteTests.RunAsync(Check);
+// servers known to work on the new network: go there without waiting for the current one to fail
+foreach (bool works in new[] { true, false })
+{
+    Handler.Block = !works;
+    Handler.ActiveChecks = 0;
+    int lostCalls = 0;
+    var moved = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var guard = new ConnectionGuard(s => Task.FromResult(true), () => "https://mobile.invalid", () => (0L, 0L));
+    guard.Switched += (s, reason) => moved.TrySetResult(reason);
+    guard.Lost += _ => lostCalls++;
+    await Task.Delay(250);
+    guard.ConfirmStartupDownload();
+    timer.Restart();
+    guard.NetworkChanged(betterKnown: true);
+    if (works)
+    {
+        Check(await moved.Task.WaitAsync(TimeSpan.FromSeconds(6)) == ConnectionGuard.ReasonNetwork, "network change moves to a known server");
+        Check(timer.ElapsedMilliseconds < 2500, "known server used at once");
+    }
+    else
+    {
+        await Task.Delay(4000);
+        Check(!moved.Task.IsCompleted && lostCalls == 0, "no known server works: stay, no alarm");
+        Check(Handler.ActiveChecks > 0, "then the current server is checked as usual");
+    }
+}
+// known servers fail and the current server is silent too: the wide search starts right away, not after another wait
+Handler.Block = Handler.DeadCurrent = true;
+ConnectionGuard.WritePool(new[] { new ConnectionGuard.Candidate("other", "https://other.invalid", 200), new ConnectionGuard.Candidate("second", "https://second.invalid", 0) });
+var searchTimes = new List<long>();
+var wide = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+XrayProc.OnProbe = () =>
+{
+    searchTimes.Add(Environment.TickCount64);
+    if (searchTimes.Count == 1) Thread.Sleep(4000);   // a slow first search, as on a throttled mobile network
+    else wide.TrySetResult();
+};
+using (var guard = new ConnectionGuard(s => Task.FromResult(true), () => "https://silent.invalid", () => (0L, 0L)))
+{
+    await Task.Delay(250);
+    guard.ConfirmStartupDownload();
+    guard.NetworkChanged(betterKnown: true);
+    await wide.Task.WaitAsync(TimeSpan.FromSeconds(15));
+    long gap = searchTimes[1] - searchTimes[0];
+    Console.WriteLine($"Wide search {gap} ms after the first one started");
+    Check(gap < 6000, "current server is tested during the first search, not after it");
+}
+XrayProc.OnProbe = null;
+Handler.DeadCurrent = false;
+ConnectionGuard.WritePool(new[] { new ConnectionGuard.Candidate("other", "https://other.invalid", 200) });
+Handler.Block = false;
+// a search that started on the old network stops at once when the network changes, and keeps the current server
+Handler.HangProbes = true;
+bool engineTouched = false;
+using (var guard = new ConnectionGuard(s => { engineTouched = true; return Task.FromResult(true); }, () => "https://searching.invalid", () => (0L, 0L)))
+{
+    timer.Restart();
+    var search = guard.SwitchToNextAsync("video", before: 0);
+    await Task.Delay(300);
+    Check(!search.IsCompleted, "search is still waiting for its download");
+    guard.NetworkChanged();
+    Check(await search.WaitAsync(TimeSpan.FromSeconds(9)) && !engineTouched, "stale search keeps the current server");
+    Check(timer.ElapsedMilliseconds < 1500, "network change cancels a stale search at once");
+}
+Handler.HangProbes = false;
+using (var guard = new ConnectionGuard(s => Task.FromResult(true), () => "https://verified.invalid", () => (0L, 0L)))
+{
+    guard.ConfirmStartupDownload();
+    Handler.HangAfterBurst = true;
+    timer.Restart();
+    Check(!await ConnectionGuard.DownloadOkAsync(1, true, default, watchStall: true), "reject stalled first sample");
+    Check(timer.ElapsedMilliseconds is >= 2800 and < 6000, "stall timeout independent of full timeout");
+    timer.Restart();
+    Check(!await ConnectionGuard.DownloadOkAsync(1, true, default), "reject stalled confirmation");
+    Check(timer.ElapsedMilliseconds >= 7700, "confirmation keeps full timeout");
+    Handler.HangAfterBurst = false;
+    int previous = Handler.ActiveChecks;
+    await Task.Delay(6000);
+    Check(Handler.ActiveChecks == previous, "no repeated startup download for verified connection");
+}
+// every server that answers is throttled (mobile network): a slow server is better than a dead one
+Handler.Block = true;
+ConnectionGuard.WritePool(new[] { new ConnectionGuard.Candidate("slowOne", "https://slow.invalid", 0) });
+string? wentTo = null;
+using (var guard = new ConnectionGuard(s => Task.FromResult(true), () => "https://dead.invalid", () => (0L, 0L)))
+{
+    guard.Switched += (s, _) => wentTo = s.Name;
+    Check(await guard.SwitchToNextAsync(ConnectionGuard.ReasonDown).WaitAsync(TimeSpan.FromSeconds(20)) && wentTo == "slowOne", "a dead server is replaced by a slow one when nothing better answers");
+    wentTo = null;
+    Check(!await guard.SwitchToNextAsync(ConnectionGuard.ReasonVideo).WaitAsync(TimeSpan.FromSeconds(20)) && wentTo == null, "a working server is not left for a slow one");
+}
+Handler.Block = false;
+// first connection: a server that passes some data but is too slow is reported as slow, not as working; one that passes none is not
+var slowSeen = new List<(string link, long bytes)>();
+Handler.Block = true;
+var measured = await ServerProbe.MeasureManyAsync(new[] { "https://slowstart.invalid" }, default, onSlow: (l, _, b) => slowSeen.Add((l, b)));
+Check(slowSeen.SequenceEqual(new[] { ("https://slowstart.invalid", 48000L) }) && measured["https://slowstart.invalid"].ping == 0, "slow server kept as a last resort");
+Handler.Block = false;
+slowSeen.Clear();
+var (keepCf, keepCdn) = (Handler.CloudflareBytes, Handler.FallbackBytes);
+Handler.CloudflareBytes = Handler.FallbackBytes = 0;
+await ServerProbe.MeasureManyAsync(new[] { "https://nodata.invalid" }, default, onSlow: (l, _, b) => slowSeen.Add((l, b)));
+Check(slowSeen.Count == 0, "a server that passes no data is never a last resort");
+(Handler.CloudflareBytes, Handler.FallbackBytes) = (keepCf, keepCdn);
+await ServerProbe.MeasureManyAsync(new[] { "https://good.invalid" }, default, onSlow: (l, _, b) => slowSeen.Add((l, b)));
+Check(slowSeen.Count == 0, "a fast server is not reported as slow");
+// Wi-Fi and mobile data both off: say so once, no searches; when it returns, clear the message
+bool online = false;
+int offlineSearches = 0;
+var states = new List<string>();
+XrayProc.OnProbe = () => offlineSearches++;
+using (var guard = new ConnectionGuard(s => Task.FromResult(true), () => "https://offline.invalid", () => (0L, 0L), () => online))
+{
+    guard.Lost += r => { lock (states) states.Add(r); };
+    Handler.ActiveChecks = 0;
+    await Task.Delay(5000);
+    Check(states.SequenceEqual(new[] { ConnectionGuard.ReasonOffline }) && offlineSearches == 0 && Handler.ActiveChecks == 0, "offline: one message, no traffic");
+    online = true;
+    await Task.Delay(5000);
+    Console.WriteLine($"states {string.Join(',', states)}, checks {Handler.ActiveChecks}");
+    Check(states.Contains(ConnectionGuard.ReasonBack) && Handler.ActiveChecks > 0, "online again: message cleared, server checked at once");
+}
+XrayProc.OnProbe = null;
+// every server is slow for video: after two useless searches the guard rests, but a network change ends the rest at once
+Check(new[] { 1, 2, 3, 9 }.Select(ConnectionGuard.QuietMinutes).SequenceEqual(new[] { 0, 5, 10, 10 }), "rest grows after useless searches");
+ConnectionGuard.VideoSearchRetrySeconds = 1;
+ConnectionGuard.WritePool(new[] { new ConnectionGuard.Candidate("slowOnly", "https://slowonly.invalid", 0) });
+Handler.StallActive = Handler.Block = true;
+int useless = 0;
+using (var guard = new ConnectionGuard(s => Task.FromResult(true), () => "https://slownow.invalid"))
+{
+    guard.Lost += r => { if (r == ConnectionGuard.ReasonVideo) Interlocked.Increment(ref useless); };
+    guard.NetworkChanged();
+    for (int i = 0; i < 250 && useless < 2; i++) await Task.Delay(100);
+    Check(useless == 2, "searches twice, " + useless);
+    await Task.Delay(9000);
+    Check(useless == 2, "then rests, " + useless);
+    guard.NetworkChanged();
+    for (int i = 0; i < 80 && useless < 3; i++) await Task.Delay(100);
+    Check(useless >= 3, "a new network is searched at once, " + useless);
+}
+Handler.StallActive = Handler.Block = false;
+ConnectionGuard.VideoSearchRetrySeconds = 30;
+// slow for video: leave only for a server that is really faster now
+Check(ConnectionGuard.LooksLikeVideo(3_000_000, 200_000) && !ConnectionGuard.LooksLikeVideo(600_000, 500_000) && !ConnectionGuard.LooksLikeVideo(3_000_000, 2_500_000), "video is told apart from calls");
+ConnectionGuard.WritePool(new[] { new ConnectionGuard.Candidate("fast", "https://fast.invalid", 900) });
+wentTo = null;
+using (var guard = new ConnectionGuard(s => Task.FromResult(true), () => "https://slowvideo.invalid", () => (0L, 0L)))
+{
+    guard.Switched += (s, _) => wentTo = s.Name;
+    Check(await guard.SwitchToFasterAsync(80) && wentTo == "fast", "slow for video: moves to a faster server");
+    wentTo = null;
+    Handler.Block = true;
+    Check(!await guard.SwitchToFasterAsync(80) && wentTo == null, "no faster server now: stays");
+    Handler.Block = false;
+    Check(!await guard.SwitchToFasterAsync(700) && wentTo == null, "a server that is not 1.5 times faster is not tried");
+}
+// events survive a restart (a crash loses memory), and the problem report shows only the readable ones
+string eventFile = Path.Combine(TemporaryDirectory.Root, "guard_events.txt");
+var stored = File.ReadAllLines(eventFile);
+Check(stored.Length > 0 && ConnectionGuard.AllEvents.Contains(stored[0]), "events are on disk");
+Check(ConnectionGuard.RecentEvents.Count is > 0 and <= 20 && ConnectionGuard.RecentEvents.All(e => !e.Contains("· ")), "report events have no timings");
+for (int i = 0; i < 900; i++) ConnectionGuard.Log("filler " + i);
+Check(File.ReadAllLines(eventFile).Length < 800 && ConnectionGuard.RecentEvents[^1].EndsWith("filler 899"), "event file stays small");
+Console.WriteLine("Passed " + passed);
+sealed class BurstStream : MemoryStream
+{
+    public BurstStream() : base(new byte[48000]) { }
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+    {
+        if (Position == Length) await Task.Delay(Timeout.Infinite, token);
+        return await base.ReadAsync(buffer, token);
+    }
+}
+sealed class TemporaryDirectory : IDisposable
+{
+    public static readonly string Root = Directory.CreateTempSubdirectory("derafsh-guard-").FullName;
+    public void Dispose() => Directory.Delete(Root, true);
+}
+class Handler(int port) : HttpMessageHandler
+{
+    public static int CloudflareBytes, FallbackBytes, FallbackCalls;
+    public static bool Block, VideoDownload, Race;
+    public static bool StallActive;
+    public static bool DelayConfirmation, Confirming;
+    public static int ActiveFailures;
+    public static bool HangAfterBurst, HangProbes, DeadCurrent;
+    public static int ActiveChecks;
+    public static int Cancelled, Downloads;
+    public static int[] BlockYouTubePorts = [];
+    private static readonly TaskCompletionSource Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken token)
+    {
+        var host = req.RequestUri!.Host;
+        if (DeadCurrent && port == XrayProc.OwnPort) await Task.Delay(Timeout.Infinite, token);
+        if (host.Contains("googlevideo") && BlockYouTubePorts.Contains(port)) throw new HttpRequestException("blocked");
+        if (host == "cdn.jsdelivr.net") Interlocked.Increment(ref FallbackCalls);
+        if (port == XrayProc.OwnPort && host == "speed.cloudflare.com")
+        {
+            ActiveChecks++;
+            if (HangAfterBurst)
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BurstStream()) };
+        }
+        if (StallActive && port == XrayProc.OwnPort && host == "speed.cloudflare.com")
+        {
+            ActiveFailures++;
+            if (DelayConfirmation && ActiveFailures == 2)
+            {
+                Confirming = true;
+                await Task.Delay(4200, token);
+                Confirming = false;
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[48000]) };
+        }
+        if (port != XrayProc.OwnPort && host == "speed.cloudflare.com")
+        {
+            VideoDownload = req.RequestUri.Query == "?bytes=600000";
+            if (HangProbes) await Task.Delay(Timeout.Infinite, token);
+            if (Block) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[48000]) };
+            if (Race)
+            {
+                Interlocked.Increment(ref Downloads);
+                if (port == 102) await Ready.Task.WaitAsync(token);
+                else
+                {
+                    try { await Task.Delay(Timeout.Infinite, token); }
+                    catch (OperationCanceledException) { Interlocked.Increment(ref Cancelled); throw; }
+                }
+            }
+        }
+        if (Race && port == 104 && host.Contains("googlevideo")) Ready.TrySetResult();
+        var status = host == "speed.cloudflare.com" || host == "cdn.jsdelivr.net" ? HttpStatusCode.OK : HttpStatusCode.NoContent;
+        return new HttpResponseMessage(status) { Content = new ByteArrayContent(new byte[host == "cdn.jsdelivr.net" ? FallbackBytes : host == "speed.cloudflare.com" ? CloudflareBytes : 0]) };
+    }
+}
+namespace Derafsh.Client
+{
+    class XrayProc
+    {
+        public static string WorkDir => TemporaryDirectory.Root;
+        public const int SessionPort = 1, OwnPort = 1;
+        public static HttpClient SocksClient(int p, TimeSpan t) => new(new Handler(p)) { Timeout = t };
+        public static bool OwnPortOpen;
+        public static int Reserved, BatchSize;
+        public static Action? OnProbe;
+        public static int ReservePort() => 100 + ++Reserved;
+        public static void ReleasePort(int p) => Reserved--;
+        public static XrayProc Start(string path, bool isTest)
+        {
+            BatchSize = Reserved;
+            OnProbe?.Invoke();
+            return new();
+        }
+        public static Task<bool> WaitForPortAsync(int port, int timeout) => Task.FromResult(true);
+        public void Dispose() { }
+    }
+    class MainPage
+    {
+        public const int VideoSpeed = 150, OkSpeed = 60, MinUsefulSpeed = 10, SlowBytes = 16_000;
+        public static int SpeedBucket(int speed) => speed >= 150 ? 0 : speed >= 60 || speed < 0 ? 1 : 2;
+    }
+    class Preferences
+    {
+        public static Preferences Default = new();
+        public bool Get(string s, bool d) => d;
+        public void Set(string s, bool d) { }
+        public string Get(string s, string d) => d;
+        public void Set(string s, string d) { }
+    }
+    class Locations
+    {
+        public static string Selected => "";
+        public static bool Matches(string a, string b) => true;
+    }
+    class FileSystem
+    {
+        public static string AppDataDirectory => TemporaryDirectory.Root;
+        public static Task<Stream> OpenAppPackageFileAsync(string path) => throw new NotSupportedException();
+    }
+    class CommunityReports { public static string HintsPath => ""; }
+    class SiteRouting { public static object? Rules => null; }
+    class AppBypass { public static bool IranDirect => false; }
+    class OpenRoute { public const string DecoyName = "decoy.example"; public static bool Needed, Found = true; public static Task<string?> IpAsync() => Task.FromResult<string?>(Needed && Found ? "1.1.1.1" : null); }
+}
+namespace Derafsh.Client.Services
+{
+    record Row(string Config, string Address, string City);
+    class ConfigService
+    {
+        public static HashSet<string> CdnDomains = new();
+        public static string? CleanIp;
+        public static List<string> IranIpRanges = new();
+        public string GenerateXrayConfig(string link, int port, bool direct, bool fragment, string? ip, object? sites, string? openIp = null, string? decoy = null)
+            => openIp != null ? """{"outbounds":[{"tag":"proxy","dialMode":"x"}]}""" : """{"outbounds":[{"tag":"proxy"}]}""";
+        public static System.Text.Json.Nodes.JsonObject FragmentOutbound() => new();
+        public Row CreateServerObj(string s, bool x) => new(s, s, s);
+        public List<Row> ParseFile(string s, bool x) => new();
+    }
+}

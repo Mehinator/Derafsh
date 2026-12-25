@@ -31,8 +31,10 @@ namespace Derafsh.Client
 
         // دلیل رفتن به سرور دیگه (برای پیغام به کاربر)
         // offline: اینترنت خود دستگاه قطعه (هیچ سروری و هیچ سایتی جواب نداد)؛ نگهبان منتظر می‌مونه و دوباره امتحان می‌کنه
-        // video: سرور جواب می‌ده ولی ویدیو رو رد نمی‌کنه (googlevideo بسته، یا هر اتصال بعد از چندصد کیلوبایت می‌ایسته)
-        public const string ReasonDown = "down", ReasonSlow = "slow", ReasonManual = "manual", ReasonOffline = "offline", ReasonVideo = "video";
+        // video: درخواست کوچک جواب می‌گیرد ولی دو بار دانلود واقعی شکست خورده.
+        public const string ReasonDown = "down", ReasonSlow = "slow", ReasonManual = "manual", ReasonOffline = "offline", ReasonVideo = "video", ReasonBack = "back";
+        // اینترنت عوض شد و سرورهای مناسب همین اینترنت از قبل معلوم‌اند
+        public const string ReasonNetwork = "network";
         // سرور انتخابی کاربر جواب نمی‌ده (عوض نمی‌شه، فقط خبر) / دوباره جواب داد
         public const string ReasonPinned = "pinned", ReasonPinnedBack = "pinned-back";
         public const int FlowingSpeed = 40;   // کیلوبایت بر ثانیه: ترافیک خود کاربر داره رد می‌شه، پس سرور زنده‌ست
@@ -58,30 +60,107 @@ namespace Derafsh.Client
         private List<Candidate> _ready = new();                             // همین چند دقیقه پیش جواب دادن
         private Task _upkeep = Task.CompletedTask;
         private int _fileGen;
+        private int _networkGeneration;
+        private volatile bool _betterKnown;
+        // هر کاری که روی اینترنت قبلی در جریان است (تست سرعت، دانلود، جست‌وجو) با عوض شدن اینترنت همان لحظه لغو می‌شود. تست روی گوشی
+        // (۲۲ دسامبر ۲۰۲۶، وای‌فای به همراه اول): نگهبان ۲۳ ثانیه منتظر تست سرعتی ماند که روی وای‌فای شروع شده بود.
+        private readonly object _networkLock = new();
+        private CancellationTokenSource _networkCts = new();
+        private (int generation, CancellationTokenSource work) CurrentNetwork()
+        {
+            lock (_networkLock) return (_networkGeneration, CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, _networkCts.Token));
+        }
+        private volatile bool _startupVerified;
+        public void ConfirmStartupDownload() => _startupVerified = true;
+        private long _busyUntil;
+        public bool Busy => Environment.TickCount64 < Interlocked.Read(ref _busyUntil);
+
+        // betterKnown: صف (pool.json) سرورهایی دارد که قبلاً روی همین اینترنت خوب بودند و سرور فعلی جزوشان نیست. اتصال‌های باز برنامه‌ها
+        // با عوض شدن اینترنت به هر حال قطع شده‌اند، پس رفتن به سرور مناسب این اینترنت چیزی را خراب نمی‌کند.
+        public void NetworkChanged(bool betterKnown = false)
+        {
+            long start = Environment.TickCount64;
+            lock (_readyLock) _ready.Clear();
+            lock (_deadUntil) _deadUntil.Clear();
+            CancellationTokenSource old;
+            lock (_networkLock)
+            {
+                old = _networkCts;
+                _networkCts = new CancellationTokenSource();
+                Interlocked.Increment(ref _networkGeneration);
+                _betterKnown = betterKnown;
+            }
+            old.Cancel();
+            Timing("network_reset", start);
+            Log("تغییر شبکه، بررسی دوبارهٔ دانلود");
+        }
+
+        // زمان مرحله‌ها در لاگ خود گوشی؛ بدون نشانی، نام سرور یا مشخصات کاربر.
+        internal static void Timing(string phase, long start)
+        {
+#if ANDROID
+            Android.Util.Log.Info("DerafshPerf", $"{phase} ms={Environment.TickCount64 - start}");
+#endif
+            // نمونه‌های دوره‌ای نه، فقط چیزهایی که موقع عوض شدن سرور یا اینترنت پیش می‌آید
+            if (phase is "search" or "dead" or "switch_total" or "network_lookup" or "faster") Write($"{TimingMark}{phase} {Environment.TickCount64 - start}ms");
+        }
 
         // آخرین رویدادهای نگهبان (ساعت، دلیل، سرور تازه)، برای «گزارش مشکل»: قطع شدن‌های گاه‌به‌گاه بدون این قابل بررسی نبود
         // (گزارش ۱۳ دسامبر ۲۰۲۶: «گاهی بعد از یه مدتی قطع می‌شه»). روی اندروید نگهبان توی سرویس VPN همین پروسه‌ست.
-        private static readonly List<string> s_events = new();
-        public static IReadOnlyList<string> RecentEvents { get { lock (s_events) return s_events.ToList(); } }
-        private static void Log(string text)
+        // در فایل داخلی برنامه هم می‌ماند (فقط روی همین دستگاه): بعد از کرش یا بسته شدن برنامه، حافظه خالی بود و لاگ خود گوشی هم
+        // حدود یک ساعت بیشتر نمی‌ماند.
+        private const int MaxEvents = 400;
+        private const string TimingMark = "· ";
+        private static readonly object s_eventsLock = new();
+        private static List<string>? s_events;
+        private static string EventsPath => Path.Combine(FileSystem.AppDataDirectory, "guard_events.txt");
+        private static List<string> Events
         {
-            lock (s_events)
+            get
             {
-                s_events.Add($"{DateTime.Now:HH:mm:ss} {text}");
-                if (s_events.Count > 20) s_events.RemoveAt(0);
+                if (s_events != null) return s_events;
+                try { if (File.Exists(EventsPath)) s_events = File.ReadAllLines(EventsPath).TakeLast(MaxEvents).ToList(); } catch { }
+                return s_events ??= new();
+            }
+        }
+        public static IReadOnlyList<string> AllEvents { get { lock (s_eventsLock) return Events.ToList(); } }
+        public static IReadOnlyList<string> RecentEvents { get { lock (s_eventsLock) return Events.Where(e => !e.Contains(TimingMark)).TakeLast(20).ToList(); } }
+        internal static void Log(string text) => Write(text);
+        private static void Write(string text)
+        {
+            lock (s_eventsLock)
+            {
+                string line = $"{DateTime.Now:MM-dd HH:mm:ss} {text}";
+                Events.Add(line);
+                try
+                {
+                    if (Events.Count < MaxEvents * 2) { File.AppendAllText(EventsPath, line + "\n"); return; }
+                    Events.RemoveRange(0, Events.Count - MaxEvents);
+                    File.WriteAllLines(EventsPath, Events);
+                }
+                catch { }
             }
         }
 
         public event Action<Spare, string>? Switched;   // به این سرور رفت و جواب داد (دلیل)
         public event Action<string>? Lost;              // باید عوض می‌شد ولی سروری جواب نداد (نگهبان به کارش ادامه می‌ده)
 
-        public ConnectionGuard(Func<Spare, Task<bool>> switchTo, Func<string?> currentLink, Func<(long down, long up)>? tunnelBytes = null)
+        private readonly Func<bool>? _deviceOnline;   // اندروید: وای‌فای یا اینترنت موبایل وصل است (جدا از خود VPN)
+        public ConnectionGuard(Func<Spare, Task<bool>> switchTo, Func<string?> currentLink, Func<(long down, long up)>? tunnelBytes = null, Func<bool>? deviceOnline = null)
         {
+            _deviceOnline = deviceOnline;
             _switchTo = switchTo;
             _currentLink = currentLink;
             _tunnelBytes = tunnelBytes;
             _ = Task.Run(LoopAsync);
         }
+
+        // جست‌وجوی «سرور بهتر برای ویدیو» که پشت سر هم نتیجه نمی‌دهد: دفعهٔ دوم ۵ دقیقه، بعد هر بار ۱۰ دقیقه آرام. لاگ گوشی (۲۴ دسامبر
+        // ۲۰۲۶، همراه اول): همهٔ سرورها کند بودند و نگهبان هر دو دقیقه حدود یک دقیقه می‌گشت؛ فقط باتری و حجم مصرف می‌شد.
+        // قطع کامل سرور (ReasonDown) و عوض شدن اینترنت منتظر این نمی‌مانند.
+        internal static int QuietMinutes(int fruitless) => fruitless < 2 ? 0 : fruitless == 2 ? 5 : 10;
+        internal static int VideoSearchRetrySeconds = 30;
+        private volatile bool _switchedToWeak;   // آخرین تعویض به سروری بود که دانلود را رد نکرده بود
 
         private async Task LoopAsync()
         {
@@ -89,15 +168,77 @@ namespace Derafsh.Client
             var history = new List<(DateTime at, long down, long up)>();
             var now = DateTime.UtcNow;
             DateTime lastProbe = now, lastSpeed = now, lastUpkeep = now.AddSeconds(-105), lostAt = DateTime.MinValue;
-            DateTime lastVideo = now.AddSeconds(-105);   // اولین تست ویدیو ۱۵ ثانیه بعد از وصل شدن
+            DateTime nextVideo = now.AddSeconds(15);
+            DateTime lastVideoEnd = now, waitingSince = DateTime.MaxValue;
             DateTime lastActive = now;                   // آخرین باری که برنامه‌های کاربر از اتصال استفاده کردن
             bool firstVideo = true;
-            int slow = 0, videoFails = 0;
-            bool lost = false;
+            int slow = 0, videoFails = 0, slowSamples = 0;
+            DateTime nextFaster = now, quietUntil = DateTime.MinValue;
+            int fruitless = 0;                           // جست‌وجوهای ویدیو که پشت سر هم چیزی پیدا نکردند
+            void SearchFailed()
+            {
+                int minutes = QuietMinutes(++fruitless);
+                if (minutes == 0) return;
+                quietUntil = DateTime.UtcNow.AddMinutes(minutes);
+                Log($"سرور بهتری نیست؛ جست‌وجوی بعدی {minutes} دقیقهٔ دیگر");
+            }
+            void SearchAgain() { fruitless = 0; quietUntil = DateTime.MinValue; }
+            bool lost = false, networkChanged = false, offline = false;
+            int routeTries = 0;
+            DateTime nextRoute = DateTime.MinValue;
+            var (network, work) = CurrentNetwork();
+            string? link = _currentLink();
             while (!token.IsCancellationRequested)
             {
                 try { await Task.Delay(1000, token); } catch (OperationCanceledException) { return; }
                 now = DateTime.UtcNow;
+                if (network != Volatile.Read(ref _networkGeneration) || link != _currentLink())
+                {
+                    networkChanged = network != Volatile.Read(ref _networkGeneration);
+                    if (networkChanged)
+                    {
+                        work.Dispose();
+                        (network, work) = CurrentNetwork();
+                    }
+                    link = _currentLink();
+                    history.Clear();
+                    nextVideo = now.AddSeconds(networkChanged ? 1 : 3);
+                    lastVideoEnd = now;
+                    waitingSince = DateTime.MaxValue;
+                    lastProbe = lastSpeed = now;
+                    slow = videoFails = slowSamples = 0;
+                    if (networkChanged) { nextFaster = now; routeTries = 4; nextRoute = now; }
+                    // اینترنت تازه، یا سرور تازه‌ای که دانلودش تأیید شده
+                    if (networkChanged || !_switchedToWeak) SearchAgain();
+                    firstVideo = true;
+                    lostAt = DateTime.MinValue;   // lost می‌ماند تا اولین جواب، و همان وقت پیغام قطعی برداشته می‌شود
+                }
+
+                // وای‌فای و اینترنت موبایل هر دو قطع‌اند: نه تست، نه جست‌وجو؛ فقط صبر. وقتی برگشت، سرور فعلی همان لحظه بررسی می‌شود
+                if (_deviceOnline != null && !_deviceOnline())
+                {
+                    if (!offline)
+                    {
+                        offline = true;
+                        Log("اینترنت دستگاه قطع شد");
+                        Lost?.Invoke(ReasonOffline);
+                    }
+                    continue;
+                }
+                if (offline)
+                {
+                    offline = false;
+                    Log("اینترنت دستگاه برگشت");
+                    NetworkChanged(_betterKnown);
+                    Lost?.Invoke(ReasonBack);
+                    continue;
+                }
+
+                if (routeTries > 0 && now >= nextRoute)
+                {
+                    routeTries = await RefreshRouteAsync(link, network) ? 0 : routeTries - 1;
+                    nextRoute = DateTime.UtcNow.AddSeconds(8);
+                }
 
                 // ترافیک خود کاربر (فقط اندروید معلومه): ۳ ثانیه‌ی اخیر، ۱۰ تا ۴ ثانیه پیش، و یه دقیقه‌ی اخیر
                 bool stats = _tunnelBytes != null, flowing = false, active = true, waiting = false, dropped = false;
@@ -116,6 +257,7 @@ namespace Derafsh.Client
                     }
                     double down3 = Rate(3, 0, true), up3 = Rate(3, 0, false);
                     flowing = down3 >= FlowingSpeed;
+                    if (flowing) Interlocked.Exchange(ref _busyUntil, Environment.TickCount64 + 6000);
                     active = d - history[0].down >= 100 * 1024;
                     // برنامه‌ها می‌فرستن (درخواست، اتصال تازه) ولی چیزی برنمی‌گرده
                     waiting = history.Count >= 4 && up3 >= 0.3 && down3 < 1;
@@ -125,6 +267,43 @@ namespace Derafsh.Client
                 }
 
                 bool pinned = Pinned;
+                if (_betterKnown && network == Volatile.Read(ref _networkGeneration))
+                {
+                    _betterKnown = false;
+                    if (!pinned)
+                    {
+                        // سرور فعلی هم‌زمان با جست‌وجو امتحان می‌شود. تست روی گوشی (۲۲ دسامبر ۲۰۲۶، همراه اول): جست‌وجوی اول بعد از ۸٫۸
+                        // ثانیه چیزی پیدا نکرد و ۵ ثانیهٔ دیگر هم فقط صرف انتظار برای جواب سرور قبلی شد.
+                        long? sent = stats ? history[^1].down : null;
+                        var currentAnswers = AnswersAsync(4, work.Token);
+                        if (await SwitchToNextAsync(ReasonNetwork)) continue;
+                        bool answers = await currentAnswers;
+                        if (network != Volatile.Read(ref _networkGeneration)) continue;
+                        if (!answers)
+                        {
+                            networkChanged = false;
+                            nextVideo = DateTime.UtcNow.AddSeconds(await SwitchToNextAsync(ReasonVideo, before: sent) ? 120 : 30);
+                            lastVideoEnd = DateTime.UtcNow;
+                            continue;
+                        }
+                    }
+                    // سرور فعلی جواب می‌دهد: بررسی معمول دانلودش (پایین) ادامه می‌دهد
+                    if (network != Volatile.Read(ref _networkGeneration)) continue;
+                }
+                if (pinned) videoFails = 0;
+                if (_startupVerified)
+                {
+                    _startupVerified = false;
+                    if (firstVideo && network == 0 && videoFails == 0)
+                    {
+                        firstVideo = false;
+                        lastVideoEnd = now;
+                        nextVideo = now.AddSeconds(120);
+                    }
+                }
+                long? before = stats ? history[^1].down : null;
+                bool Recovered() => network != Volatile.Read(ref _networkGeneration) || link != _currentLink()
+                    || token.IsCancellationRequested || TrafficResumed(before);
                 // بیکار (هیچ برنامه‌ای اتصال رو لازم نداره، مثلاً گوشی توی جیب): بعد از ۳ دقیقه فقط هر ۵ دقیقه یه درخواست. هر درخواست رادیوی
                 // موبایل رو چند ثانیه بیدار نگه می‌داره؛ قبلاً هر ۳۰ ثانیه، که روی اینترنت موبایل باتری رو می‌خورد. وقتی برنامه‌ای چیزی
                 // بخواد و جواب نیاد (waiting)، مثل قبل همون لحظه درخواست می‌ره.
@@ -133,15 +312,29 @@ namespace Derafsh.Client
                 if (flowing)
                 {
                     lastProbe = now;
-                    if (pinned && lost) Lost?.Invoke(ReasonPinnedBack);
+                    if (videoFails > 0)
+                    {
+                        videoFails = 0;
+                        nextVideo = now.AddSeconds(120);
+                    }
+                    if (lost) Lost?.Invoke(pinned ? ReasonPinnedBack : ReasonBack);
                     lost = false;
+                    SearchAgain();   // سرعت برگشت
                 }
+                bool quiet = now < quietUntil;
+                if (!waiting) waitingSince = DateTime.MaxValue;
+                else if (waitingSince == DateTime.MaxValue) waitingSince = now;
+                // بعد از یک دانلود فعال، چند ثانیه درخواست بی‌پاسخ ارزش بررسی زودتر را دارد.
+                bool videoDue = !pinned && !flowing && !quiet && _switchLock.CurrentCount > 0 &&
+                    ShouldCheckVideo(now, nextVideo, lastVideoEnd, waitingSince, active, firstVideo, videoFails);
+                if (videoFails > 0 && !videoDue) continue;
                 bool due = (now - lastProbe).TotalSeconds >= probeEvery;
                 bool urgent = (waiting || dropped) && (now - lastProbe).TotalSeconds >= 4;
-                if (!flowing && (due || urgent))
+                if (!flowing && (due || urgent) && videoFails == 0)
                 {
                     lastProbe = now;
-                    bool answers = await ProbeAsync(5) || await ProbeAsync(4, alternate: true);
+                    bool answers = await ProbeAsync(5, token: work.Token) || await ProbeAsync(4, alternate: true, token: work.Token);
+                    if (Recovered()) continue;
                     if (pinned)
                     {
                         // سرور انتخابی کاربر: فقط خبر، یه بار وقتی جواب نمی‌ده و یه بار وقتی دوباره جواب داد
@@ -158,39 +351,80 @@ namespace Derafsh.Client
                         // سرور جواب نمی‌ده؛ اگه دفعه‌ی قبل هیچ سروری پیدا نشد، هر ۲۰ ثانیه دوباره
                         if (!lost || (now - lostAt).TotalSeconds >= 20)
                         {
-                            lost = !await SwitchToNextAsync(ReasonDown);
+                            lost = !await SwitchToNextAsync(ReasonDown, before: before);
                             lostAt = DateTime.UtcNow;
                             slow = 0;
                         }
                         continue;
                     }
+                    if (lost) Lost?.Invoke(ReasonBack);
                     lost = false;
                 }
                 // سرور انتخابی کاربر: نه تست ویدیو و سرعت (که فقط برای عوض کردن بودن)، نه زاپاس
                 if (pinned) continue;
 
-                // ویدیو: سرور به درخواست‌های کوچک جواب می‌ده ولی ویدیو رو رد نمی‌کنه. تست روی گوشی (۱۳ نوامبر ۲۰۲۶): سروری که
-                // درفش انتخاب کرده بود googlevideo رو بسته بود و هر دانلود بعد از یه ثانیه (حدود ۳۶۵ کیلوبایت) برای همیشه صفر می‌موند؛
-                // درخواست کوچک نگهبان جواب می‌گرفت و تست سرعت هم اجرا نمی‌شد (دانلود صفر بود، نه کند). حالا یه بار بعد از وصل
-                // شدن، و هر بار که دانلود کاربر یهو قطع می‌شه (حداکثر هر ۲ دقیقه): googlevideo و یه دانلود ۶۰۰ کیلوبایتی. دو بار
-                // پشت سر هم رد شد → سروری که ویدیو رو رد می‌کنه.
-                bool videoDue = (now - lastVideo).TotalSeconds >= 120 && (dropped || videoFails > 0 || firstVideo);
-                if (!flowing && videoDue && _switchLock.CurrentCount > 0)
+                // مکث بین قطعه‌های ویدیو عادی است. پس از تغییر شبکه یا توقف همراه با درخواست، خود دانلود را بررسی کن.
+                if (videoDue)
                 {
-                    lastVideo = now;
+                    nextVideo = now.AddSeconds(120);
                     firstVideo = false;
-                    if (await VideoOkAsync()) videoFails = 0;
-                    else if (++videoFails >= 2)
+                    bool afterChange = networkChanged;
+                    networkChanged = false;   // فقط برای اولین بررسی بعد از عوض شدن اینترنت
+                    var (download, youtube, speed) = afterChange && !await AnswersAsync(4, work.Token)
+                        ? (false, false, 0)   // روی اینترنت تازه هیچ جوابی نمی‌دهد؛ منتظر مهلت دانلود نمان
+                        : await CheckVideoAsync(videoFails > 0, work.Token);
+                    bool ok = download && youtube;
+                    lastVideoEnd = DateTime.UtcNow;
+                    waitingSince = DateTime.MaxValue;
+                    if (ok || Recovered())
                     {
                         videoFails = 0;
-                        await SwitchToNextAsync(ReasonVideo);
+                        lastProbe = DateTime.UtcNow;
+                        if (ok && lost) Lost?.Invoke(ReasonBack);
+                        if (ok) { lost = false; SearchAgain(); }
+                        // سالم ولی کند. تست روی گوشی (۲۲ دسامبر ۲۰۲۶، وای‌فای): سروری با ۵۰ تا ۱۲۰ کیلوبایت بر ثانیه همیشه این بررسی را رد
+                        // می‌کرد و ویدیوهای اینستاگرام پشت سر هم می‌ایستادند. دو نمونهٔ کند موقع تماشا: دنبال سرور واقعاً سریع‌تر بگرد.
+                        if (ok && stats && !Recovered())
+                        {
+                            // دانلود خود کاربر در همین مدت هم جزو ظرفیت سرور است
+                            double seconds = Math.Max(0.1, VideoMinimum / 1024.0 / Math.Max(1, speed));
+                            int capacity = speed + (int)((_tunnelBytes!().down - before!.Value) / 1024.0 / seconds);
+                            bool watching = LooksLikeVideo(history[^1].down - history[0].down, history[^1].up - history[0].up);
+                            slowSamples = watching && capacity < MainPage.VideoSpeed ? slowSamples + 1 : 0;
+                            if (slowSamples > 0 && DateTime.UtcNow >= nextFaster)
+                            {
+                                if (slowSamples < 2) nextVideo = DateTime.UtcNow.AddSeconds(10);
+                                else
+                                {
+                                    slowSamples = 0;
+                                    // هیچ‌کدام سریع‌تر نبود: شاید خود اینترنت کند است؛ پهنای باند کاربر را با تست پشت سر هم نگیر
+                                    nextFaster = DateTime.UtcNow.AddMinutes(await SwitchToFasterAsync(capacity) ? 3 : 8);
+                                }
+                            }
+                        }
                     }
-                    else lastVideo = now.AddSeconds(-100);   // ۲۰ ثانیه بعد دوباره
+                    // درست بعد از عوض شدن اینترنت، یک دانلود گیرکرده کافی است: سرور قبلی برای اینترنت قبلی انتخاب شده بود، و جایگزین
+                    // تا دانلودش تأیید نشود موتور عوض نمی‌شود. بررسی دوم (تا ۸ ثانیه) فقط ویدیو را بیشتر معطل می‌کرد.
+                    else if (++videoFails >= 2 || (afterChange && !download))
+                    {
+                        videoFails = 0;
+                        if (!await SwitchToNextAsync(ReasonVideo, before: before))
+                        {
+                            SearchFailed();
+                            if (active && !download)
+                            {
+                                firstVideo = true;
+                                nextVideo = DateTime.UtcNow.AddSeconds(VideoSearchRetrySeconds);
+                            }
+                        }
+                    }
+                    // در فاصلهٔ دو نمونه، تست سرعت یا جست‌وجوی زاپاس شروع نکن.
+                    else nextVideo = lastVideoEnd.AddSeconds(VideoRetrySeconds);
                     continue;
                 }
 
                 // زاپاس‌ها: هر ۲ دقیقه، و تا وقتی کمتر از دوتا آماده‌ست هر ۴۵ ثانیه؛ گوشی بیکار نه
-                if (active && _upkeep.IsCompleted && (now - lastUpkeep).TotalSeconds >= (ReadyCount >= 2 ? 120 : 45))
+                if (active && !Busy && _upkeep.IsCompleted && (now - lastUpkeep).TotalSeconds >= (ReadyCount >= 2 || quiet ? 120 : 45))
                 {
                     lastUpkeep = now;
                     _upkeep = Task.Run(() => RefreshReadyAsync(token));   // کنار، تا تشخیص قطعی معطل نشه
@@ -199,17 +433,66 @@ namespace Derafsh.Client
                 // کندی: اندروید وقتی دانلود کاربر قطره‌قطره می‌آد؛ ویندوز (آمار نداره) هر ۲ دقیقه
                 bool checkSpeed = stats ? trickle is >= 5 and < 60 && (now - lastSpeed).TotalSeconds >= 30
                                         : (now - lastSpeed).TotalSeconds >= 120;
-                if (!checkSpeed) continue;
+                if (!checkSpeed || Busy || quiet) continue;
                 lastSpeed = now;
-                int kbps = await MeasureSpeedAsync(XrayProc.OwnPort, maxSeconds: 5, maxBytes: 200_000);
-                if (kbps >= MainPage.OkSpeed) { slow = 0; continue; }
+                int kbps = await MeasureSpeedAsync(XrayProc.OwnPort, maxSeconds: 5, maxBytes: 200_000, token: work.Token);
+                if (kbps >= MainPage.OkSpeed || Recovered()) { slow = 0; continue; }
                 if (++slow < 2) continue;
                 slow = 0;
                 // دو بار پشت سر هم کندتر از چیزی که ویدیو لازم داره: فقط اگه زاپاسی آماده‌ست که روی این اینترنت سریع‌تر بوده
                 int need = Math.Max(kbps * 2, MainPage.VideoSpeed);
                 if (Ready().Any(x => x.Speed >= need))
-                    await SwitchToNextAsync(ReasonSlow, accept: x => x.Speed >= need);
+                    await SwitchToNextAsync(ReasonSlow, accept: x => x.Speed >= need, before: before);
+                // تقریباً ایستاده و زاپاس سریعی هم آماده نیست: قبلاً همین‌جا می‌موند. جایگزین باید اول دانلود ویدیو رو رد کنه
+                else if (kbps < CrawlSpeed && !await SwitchToNextAsync(ReasonVideo, before: before))
+                    SearchFailed();
             }
+        }
+
+        // دو مقصد با هم؛ هر کدام جواب داد کافی است
+        private static async Task<bool> AnswersAsync(int seconds, CancellationToken token)
+        {
+            long start = Environment.TickCount64;
+            var first = ProbeAsync(seconds, token: token);
+            var second = ProbeAsync(seconds, alternate: true, token: token);
+            bool ok = await await Task.WhenAny(first, second) || (await first || await second);
+            Timing(ok ? "alive" : "dead", start);
+            return ok;
+        }
+
+        private const int VideoMinimum = 400_000;   // بایت: این‌قدر در ۸ ثانیه یعنی سرور ویدیو را رد می‌کند (ولی شاید کند)
+        private const int CrawlSpeed = 30;   // KB/s: نصف کمترین سرعت قابل قبول
+        internal const int VideoRetrySeconds = 2;
+        // دانلود واقعی، و همزمان googlevideo: سروری که فقط یوتیوب را بسته دانلود را رد می‌کند ولی ویدیوی یوتیوب پخش نمی‌شود.
+        internal static async Task<(bool download, bool youtube, int speed)> CheckVideoAsync(bool confirm, CancellationToken token)
+        {
+            long start = Environment.TickCount64;
+            var youtube = YouTubeOkAsync(token);
+            bool download = await DownloadOkAsync(XrayProc.OwnPort, true, token, watchStall: !confirm);
+            // سرعت با احتساب تأخیر شروع، مثل یک قطعهٔ واقعی ویدیو
+            int speed = download ? (int)(VideoMinimum / 1.024 / Math.Max(1, Environment.TickCount64 - start)) : 0;
+            Timing(confirm ? "confirm" : "sample", start);
+            return (download, download && await youtube, speed);
+        }
+
+        private static async Task<bool> YouTubeOkAsync(CancellationToken token)
+        {
+            try
+            {
+                using var client = XrayProc.SocksClient(XrayProc.OwnPort, TimeSpan.FromSeconds(8));
+                using var res = await client.GetAsync(ServerProbe.VideoUrl, token);
+                return res.StatusCode == System.Net.HttpStatusCode.NoContent;
+            }
+            catch { return false; }
+        }
+
+        internal static bool ShouldCheckVideo(DateTime now, DateTime next, DateTime lastEnd, DateTime waitingSince,
+                                               bool active, bool first, int failures)
+        {
+            if (first || failures > 0) return now >= next;
+            if (waitingSince > now) return false;
+            return now >= next || (active && (now - waitingSince).TotalSeconds >= 4 &&
+                                  (now - lastEnd).TotalSeconds >= 30);
         }
 
         private static (DateTime at, long down, long up) At(List<(DateTime at, long down, long up)> h, DateTime now, int secondsAgo)
@@ -221,37 +504,132 @@ namespace Derafsh.Client
         // کانفیگ سروری که الان وصله؛ بعد از هر تعویض موفق، کانفیگ سرور تازه اینجا کپی می‌شه
         public static string CurrentConfigPath => Path.Combine(XrayProc.WorkDir, "config.json");
 
-        // رفتن به یه سرور سالم دیگه (قطعی، کندی، یا دکمه‌ی «تعویض سرور»). accept: فقط سرورهایی که این رو دارن (کندی: سریع‌تر).
-        // اگه هیچ‌کدوم نشد، موتور به همون سرور قبلی برمی‌گرده (برای «کند» و «دستی» هنوز کار می‌کنه).
-        public async Task<bool> SwitchToNextAsync(string reason, Func<Candidate, bool>? accept = null)
+        // چند پاسخ ناقص ۴۸ کیلوبایتی در طول یک جست‌وجوی طولانی به معنی برگشت سرعت نیست.
+        private bool TrafficResumed(long? before) =>
+            before.HasValue && _tunnelBytes != null && _tunnelBytes().down - before.Value >= 128 * 1024;
+
+        // تماشای ویدیو در یک دقیقهٔ اخیر: دانلود زیاد و خیلی بیشتر از آپلود. تماس صوتی و تصویری نه، چون تعویض سرور قطعش می‌کند
+        internal static bool LooksLikeVideo(long down, long up) => down >= 1_000_000 && down > up * 3;
+
+        // سرور فعلی سالم ولی برای ویدیو کند است: چند سرور که قبلاً سریع بودند یکی‌یکی اندازه گرفته می‌شوند و فقط اگر یکی همین حالا
+        // دست‌کم یک و نیم برابر سریع‌تر بود، عوض می‌شود.
+        internal async Task<bool> SwitchToFasterAsync(int current)
+        {
+            var (network, work) = CurrentNetwork();
+            using var _ = work;
+            int need = Math.Max(MainPage.VideoSpeed, current * 3 / 2);
+            var fast = Candidates(8, new HashSet<string>(), includeReady: true).Where(c => c.Speed >= need)
+                       .OrderByDescending(c => c.Speed).Take(3).ToList();
+            if (fast.Count == 0) return false;
+            long start = Environment.TickCount64;
+            var measured = await ServerProbe.MeasureManyAsync(fast.Select(c => c.Link).ToList(), work.Token, concurrentDownloads: 1);
+            Timing("faster", start);
+            if (work.IsCancellationRequested || network != Volatile.Read(ref _networkGeneration)) return false;
+            var best = measured.Where(m => m.Value.youtube && m.Value.speed >= need).OrderByDescending(m => m.Value.speed).Select(m => m.Key).FirstOrDefault();
+            return best != null && await SwitchToNextAsync(ReasonSlow, accept: c => c.Link == best);
+        }
+
+        // کانفیگ سرور فعلی برای اینترنت قبلی ساخته شده: راه باز کلودفلر (OpenRoute) فقط مال همراه اول است. ۲۴ دسامبر ۲۰۲۶: سرور
+        // شخصی که روی همراه اول وصل شده بود، با رفتن به وای‌فای دیگر جواب نداد. همان سرور با مسیر این اینترنت دوباره راه می‌افتد.
+        // false یعنی مسیر لازم هنوز پیدا نشد (اینترنت تازه جا نیفتاده)؛ چند ثانیه بعد دوباره
+        internal async Task<bool> RefreshRouteAsync(string? link, int network)
+        {
+            const string mark = "\"dialMode\"";
+            if (string.IsNullOrEmpty(link) || !File.Exists(CurrentConfigPath)) return true;
+            if (!await _switchLock.WaitAsync(0)) return false;
+            try
+            {
+                string fresh = await SessionConfig.BuildAsync(link, XrayProc.SessionPort);
+                bool has = fresh.Contains(mark), had = (await File.ReadAllTextAsync(CurrentConfigPath)).Contains(mark);
+                if (network != Volatile.Read(ref _networkGeneration) || link != _currentLink() || _cts.IsCancellationRequested) return true;
+                if (has == had) return has || !OpenRoute.Needed;
+                string path = Path.Combine(XrayProc.WorkDir, $"spare_{++_fileGen % 3}.json");
+                await File.WriteAllTextAsync(path, fresh);
+                if (!await _switchTo(new Spare("", link, path)))
+                {
+                    await _switchTo(new Spare("", link, CurrentConfigPath));
+                    return false;
+                }
+                File.Copy(path, CurrentConfigPath, overwrite: true);
+                Log("مسیر سرور فعلی برای این اینترنت عوض شد");
+                return true;
+            }
+            catch { return false; }
+            finally { _switchLock.Release(); }
+        }
+
+        // تا قبل از اولین تعویض، ترافیک تونل همچنان متعلق به سرور قبلی است.
+        public async Task<bool> SwitchToNextAsync(string reason, Func<Candidate, bool>? accept = null, long? before = null)
         {
             if (!await _switchLock.WaitAsync(0)) return false;   // همین الان داره عوض می‌کنه
             try
             {
                 var tried = new HashSet<string>();
                 bool engineChanged = false;
+                var (network, work) = CurrentNetwork();
+                using var _ = work;
+                bool NetworkGone() => network != Volatile.Read(ref _networkGeneration);
+                long started = Environment.TickCount64;
+                bool KeepCurrent()
+                {
+                    if (engineChanged) return false;
+                    if (NetworkGone()) return true;
+                    if (reason == ReasonManual) return false;
+                    if (Pinned) return true;
+                    if (!before.HasValue || _tunnelBytes == null) return false;
+                    long elapsed = Environment.TickCount64 - started;
+                    return _tunnelBytes().down - before.Value >= Math.Max(128 * 1024, elapsed * FlowingSpeed * 1024 / 1000);
+                }
+                var answered = new Dictionary<string, int>();   // جواب دادند ولی دانلود را رد نکردند (پینگ)
                 Candidate? weak = null;   // جواب داد ولی دانلود رو رد نکرد؛ اگه هیچ سرور بهتری نبود، همین (بهتر از بی‌سرور)
                 int rounds = reason == ReasonDown ? 6 : reason is ReasonManual or ReasonVideo ? 3 : 1;
+                bool video = reason is ReasonVideo or ReasonNetwork;
                 for (int round = 0; round < rounds && !_cts.IsCancellationRequested; round++)
                 {
+                    // دو دور گشت و فقط سرور کند پیدا شد: بیشتر معطل نمان. تست روی گوشی (۲۳ دسامبر ۲۰۲۶، همراه اول): همهٔ سرورهای زنده ۴ تا
+                    // ۱۰ کیلوبایت بر ثانیه بودند، هیچ‌کدام پذیرفته نشد و اتصال بیش از ۸ دقیقه روی سرور مرده ماند.
+                    if (round >= 2 && weak != null) break;
                     var batch = Candidates(8, tried, includeReady: true);
                     if (accept != null) batch = batch.Where(accept).ToList();
                     if (batch.Count == 0) break;
+                    // دستی هم مثل قطعی: با اولین سرور سالم برو. ۲۵ دسامبر ۲۰۲۶ روی همراه اول «تعویض سرور» ۲۱ ثانیه طول کشید،
+                    // ۱۶ ثانیه‌اش انتظار برای تست کامل هر ۸ سرور بود
+                    bool urgent = video || reason is ReasonDown or ReasonManual;
+                    if (round == 0 && urgent)
+                    {
+                        var fast = batch.Where(c => c.Speed >= MainPage.OkSpeed)
+                                        .OrderByDescending(c => c.Speed).Take(4).ToList();
+                        if (fast.Count > 0) batch = fast;
+                    }
                     foreach (var c in batch) tried.Add(c.Link);
-                    var alive = await ServerProbe.TestManyAsync(batch.Select(c => c.Link).ToList(), 6,
-                                                                batch.Where(c => c.Speed <= 0).Select(c => c.Link).ToHashSet(), _cts.Token);
+                    long search = Environment.TickCount64;
+                    var alive = await ServerProbe.TestManyAsync(batch.Select(c => c.Link).ToList(), 6, work.Token,
+                                                                verifyDownload: true, videoDownload: video, firstVerified: urgent,
+                                                                onWeak: (link, ping) => { lock (answered) answered[link] = ping; });
+                    Timing("search", search);
+                    if (_cts.IsCancellationRequested) return false;
+                    if (KeepCurrent()) return true;
+                    if (NetworkGone()) break;   // موتور قبلاً عوض شده: به کانفیگ قبلی برگرد؛ حلقهٔ نگهبان روی اینترنت تازه از نو می‌گردد
+                    if (reason == ReasonDown && weak == null)
+                        lock (answered) weak = batch.Where(c => answered.ContainsKey(c.Link)).OrderBy(c => answered[c.Link]).FirstOrDefault();
                     // هیچ‌کدوم جواب نداد: شاید اینترنت خود دستگاه قطعه، نه سرورها؛ اون‌وقت مرده حساب نمی‌شن
-                    if (alive.Count == 0 && batch.Count >= 3 && !await InternetUpAsync())
+                    if (alive.Count == 0 && weak == null && batch.Count >= 3 && !await InternetUpAsync())
                     {
                         if (engineChanged && File.Exists(CurrentConfigPath)) try { await _switchTo(new Spare("", "", CurrentConfigPath)); } catch { }
                         Log($"{reason}: اینترنت خود دستگاه قطع بود");
                         Lost?.Invoke(ReasonOffline);
                         return false;
                     }
-                    MarkDead(batch.Where(c => !alive.ContainsKey(c.Link)));
-                    // اون‌هایی که ویدیو (googlevideo) رو هم باز می‌کنن اول؛ برای «ویدیو» فقط همون‌ها
-                    var order = batch.Where(c => alive.ContainsKey(c.Link) && (reason != ReasonVideo || alive[c.Link].video))
-                                     .OrderByDescending(c => alive[c.Link].video).ToList();
+                    // اگر با اولین موفقیت برگشتیم، بقیه شاید هنوز در صف بوده‌اند.
+                    if (urgent && alive.Count > 0)
+                    {
+                        foreach (var c in batch) if (!alive.ContainsKey(c.Link)) tried.Remove(c.Link);
+                    }
+                    else lock (answered) MarkDead(batch.Where(c => !alive.ContainsKey(c.Link) && !answered.ContainsKey(c.Link)));
+                    // نتیجهٔ دانلود روی پورت آزمایشی، پیش از بستن موتور فعلی.
+                    var order = batch.Where(c => alive.ContainsKey(c.Link))
+                                     .OrderByDescending(c => alive[c.Link].video)
+                                     .ThenBy(c => MainPage.SpeedBucket(c.Speed)).ToList();
                     foreach (var c in order)
                     {
                         if (_cts.IsCancellationRequested) return false;
@@ -260,26 +638,34 @@ namespace Derafsh.Client
                         {
                             await File.WriteAllTextAsync(path, await SessionConfig.BuildAsync(c.Link, XrayProc.SessionPort));
                             var spare = new Spare(c.Name, c.Link, path, c.Speed);
+                            if (_cts.IsCancellationRequested) return false;
+                            if (KeepCurrent()) return true;
                             engineChanged = true;
-                            if (await _switchTo(spare) && (await ProbeAsync(6) || await ProbeAsync(6, alternate: true)))
+                            long engineStart = Environment.TickCount64;
+                            bool running = await _switchTo(spare);
+                            Timing("engine", engineStart);
+                            if (running && (await ProbeAsync(6) || await ProbeAsync(6, alternate: true)))
                             {
                                 // دانلود هم رد کنه: روی گوشی (۱۹ نوامبر ۲۰۲۶، همراه اول) نگهبان پشت سر هم به سرورهایی رفت که به درخواست
                                 // کوچک جواب می‌دادن ولی هر دانلود رو بعد از حدود ۵۰ کیلوبایت متوقف می‌کردن
-                                if (await DownloadsAsync())
+                                if (await DownloadOkAsync(XrayProc.OwnPort, false, work.Token))
                                 {
-                                    Commit(spare, path, c);
+                                    Commit(spare, path, c, slow: false);
                                     return true;
                                 }
-                                weak ??= c;
+                                if (NetworkGone()) break;   // دانلود لغو شد، رد نشد
+                                if (reason == ReasonDown) weak ??= c;
                                 continue;   // مرده نیست، فقط ضعیف؛ بعداً شاید
                             }
                         }
                         catch { }
+                        if (NetworkGone()) break;
                         MarkDead(new[] { c });
                     }
                 }
                 // هیچ‌کدوم دانلود رو رد نکرد (شاید فیلتر همه‌ی دانلودهای طولانی رو می‌بنده): اولین سروری که دست‌کم جواب داد
-                if (weak != null && !_cts.IsCancellationRequested)
+                if (weak != null && !_cts.IsCancellationRequested && KeepCurrent()) return true;   // در این فاصله ترافیک کاربر برگشت
+                if (weak != null && !_cts.IsCancellationRequested && !NetworkGone())
                 {
                     try
                     {
@@ -288,7 +674,7 @@ namespace Derafsh.Client
                         var spare = new Spare(weak.Name, weak.Link, path, weak.Speed);
                         if (await _switchTo(spare) && (await ProbeAsync(6) || await ProbeAsync(6, alternate: true)))
                         {
-                            Commit(spare, path, weak);
+                            Commit(spare, path, weak, slow: true);
                             return true;
                         }
                     }
@@ -296,12 +682,15 @@ namespace Derafsh.Client
                 }
                 if (engineChanged && File.Exists(CurrentConfigPath))
                     try { await _switchTo(new Spare("", "", CurrentConfigPath)); } catch { }
+                if (NetworkGone() || reason == ReasonNetwork) return false;
                 Log($"{reason}: سرور سالم دیگری پیدا نشد ({tried.Count} تست شد)");
                 Lost?.Invoke(reason);
                 return false;
 
-                void Commit(Spare spare, string path, Candidate c)
+                void Commit(Spare spare, string path, Candidate c, bool slow)
                 {
+                    _switchedToWeak = slow;
+                    Timing("switch_total", started);
                     try { File.Copy(path, CurrentConfigPath, overwrite: true); } catch { }
                     lock (_readyLock) _ready = _ready.Where(x => x.Link != c.Link).ToList();
                     Log($"{reason}: رفت به {spare.Name}");
@@ -311,12 +700,22 @@ namespace Derafsh.Client
             finally { _switchLock.Release(); }
         }
 
-        // از داخل اتصال تازه دست‌کم ۱۵۰ کیلوبایت تا ۶ ثانیه برسه (کلادفلر؛ اگه بسته بود، لیست اشتراک خود درفش روی jsDelivr)
-        private static async Task<bool> DownloadsAsync()
+        // زمان تقریبی دریافت یک قطعهٔ ۲۵۶ کیلوبایتی با احتساب تأخیر اتصال.
+        // در گروه سرعت یکسان، پینگ خوب به‌تنهایی نباید بر دانلود چند برابر سریع‌تر غلبه کند.
+        internal static int SegmentCostMs(int ping, int speed) =>
+            ping + (speed > 0 ? 256_000 / speed : 256_000 / MainPage.OkSpeed);
+
+        private const string FallbackUrl = "https://cdn.jsdelivr.net/gh/Mehinator/Derafsh@main/derafsh_sub.txt";
+
+        internal static async Task<bool> DownloadOkAsync(int port, bool video, CancellationToken token, bool watchStall = false)
         {
-            long got = await DownloadBytesAsync(XrayProc.OwnPort, "https://speed.cloudflare.com/__down?bytes=200000", 6);
-            if (got < 150_000) got = Math.Max(got, await DownloadBytesAsync(XrayProc.OwnPort, "https://cdn.jsdelivr.net/gh/Mehinator/Derafsh@main/derafsh_sub.txt", 6));
-            return got >= 150_000;
+            int seconds = video ? 8 : 6, size = video ? 600_000 : 200_000;
+            int minimum = video ? VideoMinimum : 150_000;
+            long got = await DownloadBytesAsync(port, "https://speed.cloudflare.com/__down?bytes=" + size, seconds, token, minimum, watchStall: watchStall);
+            if (got >= minimum) return !token.IsCancellationRequested;
+            // فایل اشتراک حدود ۱۴۵ کیلوبایت است. فقط دریافت کامل آن را جایگزین تست ناموفق کلادفلر کن.
+            if (token.IsCancellationRequested || got > 0) return false;
+            return await DownloadBytesAsync(port, FallbackUrl, seconds, token, requireComplete: true) >= 96_000;
         }
 
         // زاپاس‌های آماده: ۶ تای بعدی صف با هم تست می‌شن؛ سالم‌ها (حداکثر سه‌تا) آماده می‌مونن، مرده‌ها ۱۰ دقیقه کنار می‌رن
@@ -325,8 +724,11 @@ namespace Derafsh.Client
             if (_switchLock.CurrentCount == 0) return;
             try
             {
+                var (network, work) = CurrentNetwork();
+                using var _ = work;
                 var batch = Candidates(6, new HashSet<string>(), includeReady: false);
-                var alive = batch.Count == 0 ? new() : await ServerProbe.TestManyAsync(batch.Select(c => c.Link).ToList(), 6, null, token);
+                var alive = batch.Count == 0 ? new() : await ServerProbe.TestManyAsync(batch.Select(c => c.Link).ToList(), 6, work.Token);
+                if (network != Volatile.Read(ref _networkGeneration) || token.IsCancellationRequested) return;
                 if (alive.Count > 0) MarkDead(batch.Where(c => !alive.ContainsKey(c.Link)));   // هیچ‌کدوم: شاید اینترنت قطعه
                 lock (_readyLock) _ready = batch.Where(c => alive.ContainsKey(c.Link)).OrderByDescending(c => alive[c.Link].video).Take(3).ToList();
             }
@@ -455,80 +857,89 @@ namespace Derafsh.Client
         // معطلی شروع اتصال سرعت رو کم نشون نده. ۰ یعنی هیچی نیومد.
         // اگه از کلادفلر چیزی نیومد، یه بار از jsDelivr (لیست اشتراک خود درفش): بعضی سرورهای رایگان (مثلاً روی Workers
         // کلادفلر) به سایت‌های کلادفلر وصل نمی‌شن ولی بقیه‌ی اینترنت رو خوب رد می‌کنن.
-        public static async Task<int> MeasureSpeedAsync(int socksPort, int maxSeconds = 6, int maxBytes = 300_000)
+        public static async Task<int> MeasureSpeedAsync(int socksPort, int maxSeconds = 6, int maxBytes = 300_000, CancellationToken token = default)
+            => (await MeasureDownloadAsync(socksPort, maxSeconds, maxBytes, token)).speed;
+
+        internal static async Task<(int speed, long received)> MeasureDownloadAsync(int socksPort, int maxSeconds, int maxBytes, CancellationToken token = default)
         {
-            int kbps = await DownloadSpeedAsync(socksPort, "https://speed.cloudflare.com/__down?bytes=" + maxBytes, maxSeconds, maxBytes);
-            if (kbps == 0) kbps = await DownloadSpeedAsync(socksPort, "https://cdn.jsdelivr.net/gh/Mehinator/Derafsh@main/derafsh_sub.txt", maxSeconds, maxBytes);
-            return kbps;
+            var primary = await DownloadSpeedAsync(socksPort, "https://speed.cloudflare.com/__down?bytes=" + maxBytes, maxSeconds, maxBytes, token);
+            // فقط وقتی هیچ داده‌ای نرسید سراغ مقصد دوم برو. دریافت ناقص ۴۸ کیلوبایتی
+            // نباید با موفقیت فایل کوچک‌تر تبدیل به امتیاز سرعت بالا شود.
+            if (primary.received > 0 || token.IsCancellationRequested) return primary;
+            return await DownloadSpeedAsync(socksPort, FallbackUrl, maxSeconds, maxBytes, token);
         }
 
-        private static async Task<int> DownloadSpeedAsync(int socksPort, string url, int maxSeconds, int maxBytes)
+        private static async Task<(int speed, long received)> DownloadSpeedAsync(int socksPort, string url, int maxSeconds, int maxBytes, CancellationToken token)
         {
-            long total = 0;
+            long total = 0, first = 0;
             System.Diagnostics.Stopwatch? sw = null;
             try
             {
                 using var client = XrayProc.SocksClient(socksPort, TimeSpan.FromSeconds(maxSeconds + 8));
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(maxSeconds + 6));
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                cts.CancelAfter(TimeSpan.FromSeconds(maxSeconds + 6));
                 using var res = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-                if (!res.IsSuccessStatusCode) return 0;
+                if (!res.IsSuccessStatusCode) return (0, 0);
                 await using var stream = await res.Content.ReadAsStreamAsync(cts.Token);
                 var buf = new byte[16384];
                 while (total < maxBytes)
                 {
                     int n = await stream.ReadAsync(buf, cts.Token);
                     if (n <= 0) break;
-                    if (sw == null) sw = System.Diagnostics.Stopwatch.StartNew();   // اولین تیکه فقط زمان‌سنج رو راه می‌اندازه
-                    else total += n;
+                    if (sw == null)
+                    {
+                        sw = System.Diagnostics.Stopwatch.StartNew();
+                        first = n;
+                        cts.CancelAfter(TimeSpan.FromSeconds(maxSeconds));
+                    }
+                    total += n;
                     if (sw.Elapsed.TotalSeconds >= maxSeconds) break;
                 }
             }
-            catch { }
-            if (sw == null) return 0;
-            return (int)(total / 1024.0 / Math.Max(0.05, sw.Elapsed.TotalSeconds));
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+            catch { return (0, total); }
+            if (sw == null || token.IsCancellationRequested || total < Math.Min(96_000, maxBytes)) return (0, total);
+            return ((int)((total - first) / 1024.0 / Math.Max(0.05, sw.Elapsed.TotalSeconds)), total);
         }
 
-        // ویدیو از داخل اتصال: googlevideo جواب بده و از یه دانلود ۶۰۰ کیلوبایتی دست‌کم ۴۰۰ کیلوبایت تا ۸ ثانیه برسه
-        private static async Task<bool> VideoOkAsync()
-        {
-            try
-            {
-                using var client = XrayProc.SocksClient(XrayProc.OwnPort, TimeSpan.FromSeconds(8));
-                using var res = await client.GetAsync(ServerProbe.VideoUrl);
-                if (res.StatusCode != System.Net.HttpStatusCode.NoContent) return false;
-            }
-            catch { return false; }
-            long got = await DownloadBytesAsync(XrayProc.OwnPort, "https://speed.cloudflare.com/__down?bytes=600000", 8);
-            if (got == 0) got = await DownloadBytesAsync(XrayProc.OwnPort, "https://cdn.jsdelivr.net/gh/Mehinator/Derafsh@main/derafsh_sub.txt", 8);
-            return got >= 400_000;
-        }
-
-        private static async Task<long> DownloadBytesAsync(int socksPort, string url, int seconds)
+        private static async Task<long> DownloadBytesAsync(int socksPort, string url, int seconds, CancellationToken token,
+                                                          int target = 600_000, bool requireComplete = false, bool watchStall = false)
         {
             long total = 0;
             try
             {
                 using var client = XrayProc.SocksClient(socksPort, TimeSpan.FromSeconds(seconds + 2));
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                cts.CancelAfter(TimeSpan.FromSeconds(seconds));
+                long deadline = Environment.TickCount64 + seconds * 1000;
                 using var res = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
                 if (!res.IsSuccessStatusCode) return 0;
                 await using var stream = await res.Content.ReadAsStreamAsync(cts.Token);
                 var buf = new byte[16384];
                 int n;
-                while (total < 600_000 && (n = await stream.ReadAsync(buf, cts.Token)) > 0) total += n;
+                while (total < target && (n = await stream.ReadAsync(buf, cts.Token)) > 0)
+                {
+                    total += n;
+                    // فقط نمونهٔ اول روی مسیر فعلی. تأخیر شروع و بررسی تأییدی مهلت کامل دارند.
+                    if (!watchStall || total >= target) continue;
+                    long remaining = deadline - Environment.TickCount64;
+                    if (remaining <= 0) break;
+                    cts.CancelAfter((int)Math.Min(remaining, 3000));
+                }
+                if (requireComplete && res.Content.Headers.ContentLength is long length && length != total) return 0;
             }
-            catch { }
+            catch { if (requireComplete) return 0; }
             return total;
         }
 
         // یه درخواست کوچک از داخل اتصال؛ فقط جواب 204 قبوله. alternate: یه سایت دیگه (کلادفلر)، تا قطعی یه سایت قطعی
         // سرور حساب نشه
-        public static async Task<bool> ProbeAsync(int timeoutSeconds = 6, bool alternate = false)
+        public static async Task<bool> ProbeAsync(int timeoutSeconds = 6, bool alternate = false, CancellationToken token = default)
         {
             try
             {
                 using var client = XrayProc.SocksClient(XrayProc.OwnPort, TimeSpan.FromSeconds(timeoutSeconds));
-                using var res = await client.GetAsync(alternate ? "http://cp.cloudflare.com/generate_204" : "http://www.gstatic.com/generate_204");
+                using var res = await client.GetAsync(alternate ? "http://cp.cloudflare.com/generate_204" : "http://www.gstatic.com/generate_204", token);
                 return res.StatusCode == System.Net.HttpStatusCode.NoContent;
             }
             catch { return false; }

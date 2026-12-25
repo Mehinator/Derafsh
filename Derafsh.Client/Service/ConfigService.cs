@@ -144,8 +144,13 @@ namespace Derafsh.Client.Services
             string address = ((string?)target?["address"] ?? "").Trim('[', ']').ToLowerInvariant();
             if (address.Length == 0) return null;
             bool cloudflare = System.Net.IPAddress.TryParse(address, out var ip) ? IsCloudflareIp(ip) : CdnDomains.Contains(address);
+            // ورکر و پیجز همیشه روی کلودفلرن، حتی وقتی آدرس لینک IP یه واسطه‌ست (پنل زئوس چندتا از این‌ها می‌ده)
+            cloudflare |= IsWorker(address) || IsWorker((string?)stream?["tlsSettings"]?["serverName"]);
             return cloudflare ? target : null;
         }
+
+        private static bool IsWorker(string? host) =>
+            host != null && (host.EndsWith(".workers.dev", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".pages.dev", StringComparison.OrdinalIgnoreCase));
 
         private static JsonObject Outbound(string link)
         {
@@ -167,15 +172,18 @@ namespace Derafsh.Client.Services
         // fragment: تکه‌تکه کردن TLS تا سرور (FragmentOutbound پایین)
         // cleanIp: برای همین یه کانفیگ به‌جای CleanIp؛ "" یعنی بدون آی‌پی تمیز (اسکنر آی‌پی تمیز، که با هر IP جدا تست می‌کنه)
         // sites: لیست سایت‌های خود کاربر (تنظیمات، SiteRouting)؛ فقط اتصال اصلی، نه تست‌ها
+        // openIp و decoy: راه باز کلودفلر روی همراه اول (OpenRoute)؛ آی‌پی تمیز خود کاربر جلوتر از openIp است
         public string GenerateXrayConfig(string link, int localPort = 10809, bool iranDirect = false, bool fragment = false, string? cleanIp = null,
-                                         SiteRules? sites = null)
+                                         SiteRules? sites = null, string? openIp = null, string? decoy = null)
         {
             if (string.IsNullOrEmpty(link)) throw new FormatException("Link empty");
             link = link.Trim();
             if (link.Contains('#')) link = link[..link.IndexOf('#')];
             JsonObject outbound = Outbound(link);
             string? clean = cleanIp ?? CleanIp;
-            if (!string.IsNullOrEmpty(clean) && CloudflareTarget(outbound) is { } target) target["address"] = clean;
+            var behindCloudflare = CloudflareTarget(outbound);
+            if (!string.IsNullOrEmpty(clean) && behindCloudflare != null) behindCloudflare["address"] = clean;
+            if (!fragment) DropLinkFragment(outbound);
             bool useFragment = fragment && FragmentFits(outbound);
             if (useFragment)
             {
@@ -186,6 +194,12 @@ namespace Derafsh.Client.Services
                 sockopt.Remove("tcpKeepAliveInterval");
                 sockopt["dialerProxy"] = "fragment";
                 stream["sockopt"] = sockopt;
+            }
+            // راه باز کلودفلر (OpenRoute): IP باز و دست‌دادن طعمه، فقط TLS روی TCP. با تکه‌تکه کردن جمع نمی‌شه
+            else if (decoy != null && behindCloudflare != null && FragmentFits(outbound) && outbound["streamSettings"]?["sockopt"] is JsonObject dial)
+            {
+                if (string.IsNullOrEmpty(clean) && !string.IsNullOrEmpty(openIp)) behindCloudflare["address"] = openIp;
+                dial["dialMode"] = "Decoy222.auto." + decoy;
             }
 
             var config = new JsonObject
@@ -213,6 +227,10 @@ namespace Derafsh.Client.Services
                     ["rules"] = Rules(iranDirect, sites),
                 },
             };
+#if ANDROID
+            // پرسش‌های خود xray از VPN، قبل از قانون «UDP پورت ۵۳ به dns-out»؛ وگرنه به خودش برمی‌گشتن
+            config["routing"]!["rules"]!.AsArray().Insert(0, new JsonObject { ["type"] = "field", ["inboundTag"] = Strings(new[] { EngineDnsTag }), ["outboundTag"] = "proxy" });
+#endif
             if (useFragment) config["outbounds"]!.AsArray().Add(FragmentOutbound());
             if (OwnDnsServers is { Length: > 0 } own)
             {
@@ -265,10 +283,24 @@ namespace Derafsh.Client.Services
             ["streamSettings"] = new JsonObject { ["sockopt"] = new JsonObject { ["tcpNoDelay"] = true, ["tcpKeepAliveIdle"] = 15, ["tcpKeepAliveInterval"] = 5 } },
         };
 
+        // تکه‌تکه کردنی که خود لینک خواسته (fm) روی TLS هم تابع همون تنظیم «تکه‌تکه کردن TLS» کاربره. همراه اول 4G
+        // (۲۴ دسامبر ۲۰۲۶، کانفیگ‌های زئوس روی کلادفلر): با اون ۰ از ۲۴ وصل شد، بدونش ۲۴ از ۲۴؛ مرحله‌ی «1-1» به تنهایی هم
+        // ۰ از ۱۸ (روی 3G کار می‌کرد). بدون TLS دست نمی‌خوره: همون سرورها روی پورت ۸۰ با fm وصل شدن و بدونش هیچ‌کدوم
+        private static void DropLinkFragment(JsonObject outbound)
+        {
+            if (outbound["streamSettings"] is not JsonObject stream || (string?)stream["security"] is not ("tls" or "reality")) return;
+            if (stream["finalmask"] is not JsonObject mask || mask["tcp"] is not JsonArray list) return;
+            foreach (var item in list.Where(m => (string?)m?["type"] == "fragment").ToList())
+                list.Remove(item);
+            if (list.Count == 0) mask.Remove("tcp");
+            if (mask.Count == 0) stream.Remove("finalmask");
+        }
+
         // فقط وقتی TLS یا Reality روی TCP هست (نه hysteria2 و نه h3 که UDP‌ان، نه کانفیگ بدون TLS که ClientHello نداره)
         private static bool FragmentFits(JsonObject outbound)
         {
             if (outbound["streamSettings"] is not JsonObject stream) return false;
+            if (stream["finalmask"]?["tcp"] != null) return false;   // لینک تنظیم خودش رو داره (fm)؛ دو بار تکه‌تکه نشه
             string security = (string?)stream["security"] ?? "", network = (string?)stream["network"] ?? "tcp";
             if (security is not ("tls" or "reality") || network is "hysteria" or "kcp" or "quic") return false;
             return stream["tlsSettings"]?["alpn"] is not JsonArray alpn || alpn.All(a => (string?)a != "h3");
@@ -303,12 +335,19 @@ namespace Derafsh.Client.Services
 
         // DNS گوشی (اندروید): هر درخواست DNS که از تونل می‌اومد، یه اتصال تازه به سرور باز می‌کرد (TCP + TLS + ...)، یعنی
         // برای هر اسم سایت تازه نیم تا چند ثانیه معطلی، و روی سرورهایی که UDP رو رد نمی‌کنن اصلاً جواب نمی‌اومد.
-        // حالا xray خودش جواب می‌ده: از راه یه اتصال ثابت DoH (روی TCP) از داخل سرور، با حافظه؛ فقط IPv4 چون تونل IPv4 است.
-        // (تست روی پورت جدا: قبلاً هر درخواست ۴۵۰ تا ۹۷۰ میلی‌ثانیه، حالا ۱۵۵ میلی‌ثانیه و تکراری‌ها ۱ میلی‌ثانیه)
+        // حالا xray خودش جواب می‌ده، از داخل سرور، با حافظه؛ فقط IPv4 چون تونل IPv4 است.
+        // تا ۱.۱۷ با DoH بود: اتصال ثابتش بعد از حدود ۳۵ ثانیه می‌مرد، xray نمی‌فهمید و هر سایت تازه ۴ تا ۸ ثانیه منتظر همون اتصال مرده
+        // می‌موند (تست روی گوشی، همراه اول، ۲۲ دسامبر ۲۰۲۶، روی همه‌ی سرورها؛ xray 26.12.8 هم همین‌طور). حالا هر پرسش اتصال خودش
+        // رو داره و UDP و TCP با هم می‌رن، هرکدوم زودتر رسید: سرورهایی که UDP رو رد نمی‌کنن هم معطل نمی‌شن.
+        private const string EngineDnsTag = "engine-dns";
         private static JsonObject Dns()
         {
 #if ANDROID
-            return new JsonObject { ["servers"] = new JsonArray("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"), ["queryStrategy"] = "UseIPv4" };
+            return new JsonObject
+            {
+                ["tag"] = EngineDnsTag, ["servers"] = new JsonArray("1.1.1.1", "tcp://8.8.8.8"),
+                ["queryStrategy"] = "UseIPv4", ["enableParallelQuery"] = true,
+            };
 #else
             return new JsonObject { ["servers"] = new JsonArray("8.8.8.8", "1.1.1.1") };
 #endif
@@ -499,7 +538,25 @@ namespace Derafsh.Client.Services
             var stream = Transport(q["type"] ?? "tcp", host, q["path"] ?? "/", q["headerType"], q["serviceName"], q["mode"]);
             Secure(stream, q["security"] ?? defaultSecurity, q["sni"] ?? host, q["fp"], q["pbk"], q["sid"], q["spx"], q["pcs"], q["vcn"],
                 cs: q["cs"], alpn: q["alpn"], network: network);
+            // extra: تنظیمات اضافه‌ی xhttp (padding، xmux، …)
+            if (stream["xhttpSettings"] is JsonObject xhttp && JsonOption(q["extra"]) is { } extra) xhttp["extra"] = extra;
+            // fm: تکه‌تکه کردن و نقاب‌های خود لینک (finalmask). پنل زئوس (۲۴ دسامبر ۲۰۲۶) تنظیم ضدفیلترش رو همین‌طور می‌ده و
+            // پترن می‌خونه؛ درفش نمی‌خوند و کانفیگ بدون اون روی همراه اول امتحان می‌شد
+            if (JsonOption(q["fm"]) is { } fm)
+            {
+                var mask = new JsonObject();
+                foreach (string kind in new[] { "tcp", "udp" })
+                    if (fm[kind] is JsonArray { Count: > 0 } list) mask[kind] = list.DeepClone();
+                if (mask.Count > 0) stream["finalmask"] = mask;
+            }
             return stream;
+        }
+
+        // مقدار JSON یک پارامتر لینک؛ خراب یا شکل دیگه (مثلاً «tlshello-0-len») یعنی انگار نبوده
+        private static JsonObject? JsonOption(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value) || !value.TrimStart().StartsWith('{')) return null;
+            try { return JsonNode.Parse(value) as JsonObject; } catch (JsonException) { return null; }
         }
 
         private static JsonObject Transport(string network, string host, string path, string? headerType, string? serviceName, string? mode)

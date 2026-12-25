@@ -1,10 +1,34 @@
 {
  "accepted": {
+  "fastkanfig": {
+   "added": "2026-12-23",
+   "fails": 0,
+   "name": "fastkanfig",
+   "ok_at_check": 345
+  },
+  "freakconfig": {
+   "added": "2026-12-22",
+   "fails": 0,
+   "name": "FreakConfig",
+   "ok_at_check": 28
+  },
   "persianvpnhub": {
    "added": "2026-12-08",
    "fails": 0,
    "name": "persianvpnhub",
    "ok_at_check": 12
+  },
+  "taziyanteam": {
+   "added": "2026-12-23",
+   "fails": 0,
+   "name": "taziyanteam",
+   "ok_at_check": 16
+  },
+  "v2ray_dalghak": {
+   "added": "2026-12-21",
+   "fails": 0,
+   "name": "v2ray_Dalghak",
+   "ok_at_check": 200
   },
   "v2raybaaz": {
    "added": "2026-12-20",
@@ -22,11 +46,23 @@
  "offset": 0,
  "pending": {},
  "rejected": {
+  "broz_time": {
+   "at": 1798015761,
+   "name": "Broz_time",
+   "ok": 0,
+   "tested": 0
+  },
   "configshub": {
    "at": 1797495469,
    "name": "ConfigsHUB",
    "ok": 0,
    "removed": true,
+   "tested": 0
+  },
+  "farsroid_club": {
+   "at": 1798051730,
+   "name": "Farsroid_Club",
+   "ok": 0,
    "tested": 0
   },
   "free_vpn9": {
@@ -44,6 +80,12 @@
   "habib": {
    "at": 1797524318,
    "name": "habib",
+   "ok": 0,
+   "tested": 0
+  },
+  "irconfig": {
+   "at": 1797979478,
+   "name": "irconfig",
    "ok": 0,
    "tested": 0
   },
@@ -65,6 +107,12 @@
    "ok": 0,
    "tested": 16
   },
+  "shadowproxy66": {
+   "at": 1798015760,
+   "name": "ShadowProxy66",
+   "ok": 0,
+   "tested": 0
+  },
   "v2adikal": {
    "at": 1797776072,
    "name": "v2adikal",
@@ -74,6 +122,24 @@
   "v2ryng01": {
    "at": 1797725612,
    "name": "v2ryNG01",
+   "ok": 0,
+   "tested": 0
+  },
+  "vless": {
+   "at": 1798065961,
+   "name": "vless",
+   "ok": 0,
+   "tested": 0
+  },
+  "vmess": {
+   "at": 1798065961,
+   "name": "vmess",
+   "ok": 0,
+   "tested": 0
+  },
+  "vpncenter5": {
+   "at": 1798051730,
+   "name": "Vpncenter5",
    "ok": 0,
    "tested": 0
   }

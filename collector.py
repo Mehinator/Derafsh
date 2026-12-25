@@ -123,6 +123,9 @@ PER_GROUP = 3         # از هر رنج IP خروجی (/24، معمولاً ی�
 CITY_RESERVE = 6      # از هر شهر تا این‌قدر از بهترین‌هاش، تا انتخاب شهر توی برنامه (مثلاً برلین) خالی نمونه
 COUNTRY_RESERVE = 30  # ... ولی از هر کشور حداکثر این‌قدر از راه سهم شهرها
 RESERVE_SHARE = 0.6   # سهم شهرها حداکثر ۶۰٪ لیست، نوبتی (اول یکی از هر شهر، بعد دومی...)؛ بقیه فقط به ترتیب کیفیت
+CLOUDFLARE_KEEP = 40  # جا برای کانفیگ‌های TLS پشت کلودفلر: روی همراه اول برنامه فقط این‌ها رو سریع می‌کنه (OpenRoute)
+PER_CLOUDFLARE_SITE = 4   # ... و از هر دامنه‌ی اصلی حداکثر این‌قدر (توی یه تست ۲۶ تا از ۴۱ تای سریع از یه دامنه بودن)
+CLOUDFLARE_EXTRA = 1500   # کانفیگ‌های کلودفلر بیرون از سقف هر لیست گیت‌هاب که باز هم تست می‌شن
 IRAN_KEEP = 25        # سرورهای داخل ایران (واسط) که از بیرون قابل تست نیستن، ته لیست
 CDN_ASN = 13335       # خروجی کلادفلر (مثلاً Workers): مکانش به جای کاربر بستگی داره، پس مکان ثابت نداره
 # خروجی توی این کشورها به درد کاربر ایرانی نمی‌خوره: ترافیک از خود ایران بیرون می‌آد و فیلتر سر جاشه
@@ -323,7 +326,7 @@ def get_new_configs(sources):
 
 def get_list_configs(sources):
     """کانفیگ‌های لیست‌های عمومی گیت‌هاب (متن ساده یا base64)"""
-    per_list = []
+    per_list, extra = [], []
     print("🚀 Fetching public GitHub lists...")
     for name, url, cap in GITHUB_LISTS:
         try:
@@ -343,7 +346,13 @@ def get_list_configs(sources):
             unique = {}
             for link in (c for c in (clean_link(m) for m in LINK_PATTERN.findall(text)) if c):
                 unique.setdefault(server_key(link), link)
-            links = list(unique.values())[:cap]
+            links = list(unique.values())
+            beyond = [c for c in links[cap:] if behind_cloudflare(c)]
+            links = links[:cap]
+            for link in beyond:
+                sources.setdefault(link, name)
+                SHARED.setdefault(backend_key(link), set()).add(name)
+            extra.append(beyond)
             for link in links:
                 sources.setdefault(link, name)
                 SHARED.setdefault(backend_key(link), set()).add(name)
@@ -351,7 +360,10 @@ def get_list_configs(sources):
             print(f"   ✅ {name}: Found {len(links)} ({url.rsplit('/', 1)[-1]})")
         except Exception as e:
             print(f"   ❌ {name}: {e}")
-    return interleave(per_list)
+    # بیرون از سقف لیست‌ها، فقط پشت کلودفلر؛ از هر سرور یکی، آخر صف تست
+    extra = dedup_by(interleave(extra), backend_key)[:CLOUDFLARE_EXTRA]
+    print(f"   ➕ {len(extra)} more behind Cloudflare, beyond the list caps")
+    return interleave(per_list) + extra
 
 
 # نتیجه‌ی تست یه کانفیگ؛ مکان (کشور، شهر، شبکه، IP خروجی) فقط برای سالم‌ها و اگه پیدا شد
@@ -479,6 +491,38 @@ CLOUDFLARE_RANGES = [ipaddress.ip_network(n) for n in (
     "2405:b500::/32", "2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32")]
 
 
+def cloudflare_ip(ip):
+    try:
+        return any(ipaddress.ip_address(ip.split("%")[0].strip("[]")) in net for net in CLOUDFLARE_RANGES)
+    except ValueError:
+        return False
+
+
+def behind_cloudflare(link, domains=()):
+    """TLS روی ws / httpupgrade / xhttp / grpc و پشت کلودفلر: همون‌هایی که برنامه روی همراه اول از راه باز می‌بره
+    (ConfigService.CloudflareTarget). domains: دامنه‌هایی که cloudflare_domains پیدا کرده"""
+    key = server_key(link)
+    if not isinstance(key, tuple):
+        return False
+    if key[0] == "vmess":
+        address, net, tls, names = key[1], key[4], key[8], (key[9], key[6])
+    elif key[0] in ("vless", "trojan"):
+        address, net, tls, names = key[2], key[4], key[5], (key[6], key[7])
+    else:
+        return False
+    if tls != "tls" and not (key[0] == "trojan" and not tls) or net not in ("ws", "httpupgrade", "xhttp", "splithttp", "grpc"):
+        return False
+    worker = any(n.endswith((".workers.dev", ".pages.dev")) for n in (address, *names) if n)
+    return worker or address in domains or cloudflare_ip(address)
+
+
+def site_of(link):
+    """دامنه‌ی اصلی پشت کانفیگ (a.b.example.com → example.com)؛ ورکرها: زیردامنه‌ی حساب (x.name.workers.dev → name.workers.dev)"""
+    name = str(backend_key(link)[-1])
+    labels = name.split(".")
+    return ".".join(labels[-3:] if name.endswith((".workers.dev", ".pages.dev")) or len(labels[-1]) == 2 and len(labels[-2:][0]) <= 3 else labels[-2:])
+
+
 def cloudflare_domains(links):
     """دامنه‌هایی (آدرس کانفیگ‌ها) که پشت کلودفلرن، برای «آی‌پی تمیز کلودفلر» توی برنامه (derafsh_networks.json، «cdn»).
     برنامه IPهای کلودفلر رو خودش می‌شناسه، ولی دامنه رو نه: DNS داخل ایران قابل اعتماد نیست، اینجا هست"""
@@ -500,14 +544,8 @@ def cloudflare_domains(links):
         except Exception:
             return domain, set()
 
-    def cloudflare(ip):
-        try:
-            return any(ipaddress.ip_address(ip.split("%")[0]) in net for net in CLOUDFLARE_RANGES)
-        except ValueError:
-            return False
-
     with ThreadPoolExecutor(32) as pool:
-        found = sorted(d for d, ips in pool.map(resolve, sorted(domains)) if ips and all(map(cloudflare, ips)))
+        found = sorted(d for d, ips in pool.map(resolve, sorted(domains)) if ips and all(map(cloudflare_ip, ips)))
     print(f"   Behind Cloudflare: {len(found)} of {len(domains)} domains in the list (for the app's clean IP)")
     return found
 
@@ -724,6 +762,19 @@ def build_tested_list(candidates, results, old_configs, sources):
             per_city[l] = per_city.get(l, 0) + 1
             per_country[l[0]] = per_country.get(l[0], 0) + 1
 
+    # ۰. سهم کلودفلر، قبل از همه: خروجی‌شون معمولاً مشترکه (IPهای خود کلادفلر)، پس سقف IP براشون نیست، سقف دامنه هست
+    cdn = set(cloudflare_domains(ranked))
+    fronted = [c for c in ranked if behind_cloudflare(c, cdn)]
+    per_site = Counter()
+    for c in fronted:
+        if len(picked) >= CLOUDFLARE_KEEP:
+            break
+        if per_site[site_of(c)] < PER_CLOUDFLARE_SITE and allowed(c, relaxed=True):
+            per_site[site_of(c)] += 1
+            take(c)
+    kept = set(picked)
+    print(f"   Behind Cloudflare with TLS: {len(fronted)} working, {len(kept)} places reserved, from {len(per_site)} sites")
+
     # ۱. سهم شهرها، نوبتی: بهترینِ هر شهر، بعد دومیِ هر شهر، ...؛ توی هر نوبت شهرهای کم‌سرور اول (مثلاً برلین با ۶ سرور
     # سالم در کل). شهرهای پرسرور (آمستردام با ۳۰۰) از راه ترتیب کیفیت (پایین) به اندازه‌ی کافی توی لیست میان.
     by_city = {}
@@ -734,7 +785,7 @@ def build_tested_list(candidates, results, old_configs, sources):
     city_order = sorted(by_city.items(), key=lambda x: len(x[1]))   # پایدار: هم‌اندازه‌ها به ترتیب بهترین کانفیگشون
     for turn in range(CITY_RESERVE):
         for l, group in city_order:
-            if len(picked) >= MAX_CONFIGS * RESERVE_SHARE:
+            if len(picked) - len(kept) >= MAX_CONFIGS * RESERVE_SHARE:
                 break
             # نوبت این شهر: اولین کانفیگ بعدیش که سرورش هنوز سهمش پر نشده
             if per_city.get(l, 0) > turn or per_country.get(l[0], 0) >= COUNTRY_RESERVE:
@@ -761,7 +812,12 @@ def build_tested_list(candidates, results, old_configs, sources):
     # اون‌هایی که برنامه از داخل ایران گزارش داده کار کردن اول
     iran = sorted((c for c in dedup_by(iran, backend_key) if backend_key(c) not in backends), key=iran_tier)[:IRAN_KEEP]
     untested = [c for c in dedup_by(candidates, backend_key) if status(c).status == "untested" and backend_key(c) not in backends]
-    final = picked[:MAX_CONFIGS - len(iran)] + iran
+    # جای سرورهای ایران از ته لیست باز می‌شه، ولی نه از سهم کلودفلر
+    over = len(picked) + len(iran) - MAX_CONFIGS
+    if over > 0:
+        drop = set([c for c in picked if c not in kept][-over:])
+        picked = [c for c in picked if c not in drop]
+    final = picked + iran
     final += untested[:MAX_CONFIGS - len(final)]
 
     # اسم: مکان («🇩🇪 Berlin»)، یا «Cloudflare» برای خروجی کلادفلر (مکان ثابت نداره)، وگرنه اسم خودش. اسم‌های یکسان
@@ -906,6 +962,8 @@ if __name__ == "__main__":
         submissions.save_state(channel_state)
     if DRY_RUN:
         print(f"🧪 Dry run: {len(combined[:MAX_CONFIGS])} configs would be written; the list is not changed")
+        with open("dry_run.txt", "w", encoding="utf-8") as f:
+            f.write("\n".join(combined[:MAX_CONFIGS]) + "\n")
         sys.exit(0)
 
     # 4. اعمال محدودیت (برش زدن لیست)

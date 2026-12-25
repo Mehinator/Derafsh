@@ -12,7 +12,7 @@ on:
 
 # دو اجرا با هم لیست رو عوض نکنن
 concurrency:
-  group: update-configs
+  group: update-configs${{ inputs.dry_run && '-dry' || '' }}   # اجرای آزمایشی اجرای اصلیِ در صف رو کنار نزنه
   cancel-in-progress: false
 
 jobs:
@@ -71,6 +71,15 @@ jobs:
           CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}     # گزارش‌های برنامه از داخل ایران، از D1 (iran_reports.py)
           CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: python collector.py
+
+      # لیستی که اجرای آزمایشی می‌ساخت، برای تست روی گوشی
+      - name: Keep the dry run list
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: dry-run
+          path: dry_run.txt
+          retention-days: 3
 
       - name: Save config streaks
         if: ${{ !inputs.dry_run && hashFiles('.stats/derafsh_stats.json') != '' }}

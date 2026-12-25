@@ -1,5 +1,11 @@
 {
  "accepted": {
+  "dailycfg": {
+   "added": "2026-12-25",
+   "fails": 0,
+   "name": "DailyCfg",
+   "ok_at_check": 25
+  },
   "fastkanfig": {
    "added": "2026-12-23",
    "fails": 0,
@@ -11,6 +17,12 @@
    "fails": 0,
    "name": "FreakConfig",
    "ok_at_check": 28
+  },
+  "marambashi": {
+   "added": "2026-12-25",
+   "fails": 0,
+   "name": "MARAMBASHI",
+   "ok_at_check": 74
   },
   "persianvpnhub": {
    "added": "2026-12-08",

@@ -125,6 +125,12 @@
    "ok": 0,
    "tested": 0
   },
+  "meov2ray": {
+   "at": 1798308770,
+   "name": "meov2ray",
+   "ok": 2,
+   "tested": 3
+  },
   "proxy": {
    "at": 1798265633,
    "name": "proxy",

@@ -101,6 +101,12 @@
    "ok": 0,
    "tested": 0
   },
+  "hamid": {
+   "at": 1798258541,
+   "name": "Hamid",
+   "ok": 0,
+   "tested": 0
+  },
   "irconfig": {
    "at": 1797979478,
    "name": "irconfig",

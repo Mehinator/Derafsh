@@ -53,6 +53,12 @@
    "fails": 0,
    "name": "v2rayngvpn",
    "ok_at_check": 41
+  },
+  "vpnine1": {
+   "added": "2026-12-26",
+   "fails": 0,
+   "name": "VPNine1",
+   "ok_at_check": 115
   }
  },
  "offset": 0,

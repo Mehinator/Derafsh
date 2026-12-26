@@ -119,6 +119,12 @@
    "ok": 0,
    "tested": 0
   },
+  "proxy": {
+   "at": 1798265633,
+   "name": "proxy",
+   "ok": 0,
+   "tested": 0
+  },
   "radikal1_2006": {
    "at": 1797776073,
    "name": "Radikal1_2006",

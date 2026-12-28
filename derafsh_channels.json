@@ -70,6 +70,12 @@
    "ok": 0,
    "tested": 0
   },
+  "configpool": {
+   "at": 1798470701,
+   "name": "configpool",
+   "ok": 0,
+   "tested": 0
+  },
   "configshub": {
    "at": 1797495469,
    "name": "ConfigsHUB",

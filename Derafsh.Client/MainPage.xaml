@@ -150,18 +150,20 @@
         <!-- The banner's crimson frame -->
         <BoxView Color="{StaticResource Crimson}" HeightRequest="2" />
 
-        <!-- A new version is on GitHub: one quiet line -->
+        <!-- A new version is on GitHub: one line and its buttons; what changed opens with «جزئیات» -->
         <Border x:Name="UpdateBanner" Grid.Row="1" IsVisible="False" Style="{StaticResource Card}" Stroke="{StaticResource Accent}"
-                Margin="16,10,16,0" Padding="14,8" MaximumWidthRequest="880">
-            <Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
-                <Label x:Name="UpdateText" VerticalOptions="Center" LineBreakMode="WordWrap" MaxLines="2" />
-                <!-- What changed: the bullets of the release's Telegram section -->
-                <Label x:Name="UpdateNotes" Grid.Row="1" Grid.ColumnSpan="3" Style="{StaticResource OptionLabel}" IsVisible="False" />
-                <Button x:Name="UpdateButton" Grid.Column="1" Text="دانلود" Style="{StaticResource SecondaryButton}" Clicked="OnUpdateDownloadClicked" VerticalOptions="Center"
-                        ToolTipProperties.Text="فایل نسخه‌ی تازه‌ی مخصوص همین دستگاه را از گیت‌هاب دانلود می‌کند" />
-                <Button x:Name="UpdateLaterButton" Grid.Column="2" Text="بعداً" Style="{StaticResource SecondaryButton}" BorderColor="Transparent" Clicked="OnUpdateLaterClicked" VerticalOptions="Center"
-                        ToolTipProperties.Text="این نسخه را دیگر یادآوری نکن" />
-            </Grid>
+                Margin="16,10,16,0" Padding="14,8" MaximumWidthRequest="520">
+            <VerticalStackLayout Spacing="6">
+                <Label x:Name="UpdateText" HorizontalTextAlignment="Center" LineBreakMode="WordWrap" MaxLines="2" />
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                    <Button x:Name="UpdateButton" Text="دانلود" Style="{StaticResource SecondaryButton}" BorderColor="{StaticResource Accent}" Padding="4,0" Clicked="OnUpdateDownloadClicked"
+                            ToolTipProperties.Text="فایل نسخه‌ی تازه‌ی مخصوص همین دستگاه را از گیت‌هاب دانلود می‌کند" />
+                    <Button x:Name="UpdateDetailsButton" Grid.Column="1" Text="جزئیات" Style="{StaticResource SecondaryButton}" Padding="4,0" Clicked="OnUpdateDetailsClicked" IsVisible="False"
+                            ToolTipProperties.Text="چه چیزی در نسخه‌ی تازه عوض شده" />
+                    <Button x:Name="UpdateLaterButton" Grid.Column="2" Text="بعداً" Style="{StaticResource SecondaryButton}" Padding="4,0" Clicked="OnUpdateLaterClicked"
+                            ToolTipProperties.Text="این نسخه را دیگر یادآوری نکن" />
+                </Grid>
+            </VerticalStackLayout>
         </Border>
 
         <!-- ================= Home: the simple screen ================= -->
@@ -198,7 +200,7 @@
                     <!-- The round Connect button: the power sign in the middle, the state in words under it -->
                     <Border x:Name="ConnRing" StrokeShape="Ellipse" StrokeThickness="1" Stroke="{StaticResource Hairline}"
                             Padding="11" HorizontalOptions="Center" BackgroundColor="{StaticResource RingFill}">
-                        <Grid WidthRequest="112" HeightRequest="112">
+                        <Grid x:Name="ConnDial" WidthRequest="112" HeightRequest="112">
                             <Border x:Name="ConnCircle" StrokeShape="Ellipse" StrokeThickness="0" BackgroundColor="{StaticResource Iris}" />
                             <VerticalStackLayout HorizontalOptions="Center" VerticalOptions="Center" Spacing="0" InputTransparent="True">
                                 <Path x:Name="PowerIcon" Data="M30.6,11.07 A15,15 0 1 1 9.4,11.07 M20,3.33 L20,20"
@@ -259,7 +261,33 @@
         <!-- ================= Servers: the detailed screen ================= -->
         <Grid x:Name="ServersView" Grid.Row="2" IsVisible="False" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" RowSpacing="12" Padding="24,16,24,8">
 
-            <Label Text="سرورها" Style="{StaticResource PageTitle}" Padding="2,6,2,0" />
+            <!-- What this list can do: refresh, paste a config, and the rarely used ones under «⋯» -->
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+                <Label Text="سرورها" Style="{StaticResource PageTitle}" Padding="2,6,2,0" VerticalOptions="Center" />
+                <Grid x:Name="ActionsBar" Grid.Column="1" Grid.ColumnSpan="3" ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="8" VerticalOptions="Center">
+                    <Border Grid.Column="0" Style="{StaticResource IconFrame}">
+                        <Grid>
+                            <Path x:Name="TestIcon" Data="M20,12 A8,8 0 1 1 17.2,5.9 M17.5,2.5 L17.5,6.3 L13.7,6.3" Style="{StaticResource IconPath}" />
+                            <Button x:Name="TestAllButton" Style="{StaticResource OverlayButton}" CornerRadius="12" Clicked="OnTestAgainClicked"
+                                    SemanticProperties.Description="تازه کردن و تست دوباره" ToolTipProperties.Text="لیست را تازه می‌کند و سرورها را روی همین اینترنت از نو تست می‌کند" />
+                        </Grid>
+                    </Border>
+                    <Border Grid.Column="1" Style="{StaticResource IconFrame}">
+                        <Grid>
+                            <Path x:Name="PasteIcon" Data="M9,4 L6,4 A2,2 0 0 0 4,6 L4,20 A2,2 0 0 0 6,22 L18,22 A2,2 0 0 0 20,20 L20,6 A2,2 0 0 0 18,4 L15,4 M9,2.5 L15,2.5 L15,6 L9,6 Z M12,10.5 L12,17.5 M8.5,14 L15.5,14" Style="{StaticResource IconPath}" />
+                            <Button x:Name="AddConfigButton" Style="{StaticResource OverlayButton}" CornerRadius="12" Clicked="OnAddCustomConfigClicked"
+                                    SemanticProperties.Description="چسباندن کانفیگ" ToolTipProperties.Text="کانفیگ یا لینک اشتراکی را که کپی کرده‌اید به لیست شخصی اضافه می‌کند" />
+                        </Grid>
+                    </Border>
+                    <Border Grid.Column="2" Style="{StaticResource IconFrame}">
+                        <Grid>
+                            <Path x:Name="MoreIcon" Data="M5,12 L5.01,12 M12,12 L12.01,12 M19,12 L19.01,12" Style="{StaticResource IconPath}" />
+                            <Button x:Name="ListMoreButton" Style="{StaticResource OverlayButton}" CornerRadius="12" Clicked="OnListMoreClicked"
+                                    SemanticProperties.Description="بیشتر" ToolTipProperties.Text="ذخیره و اشتراک سالم‌ها، حذف کانفیگ یا لیست، ساخت سرور شخصی" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Grid>
 
             <!-- Which list: online, personal, saved lists (chips like the places below; the Android picker looked like a text box) -->
             <CollectionView x:Name="ListChips" Grid.Row="1" SelectionMode="None" HeightRequest="40" ItemTemplate="{StaticResource ListChip}">
@@ -283,18 +311,9 @@
                 </CollectionView>
             </VerticalStackLayout>
 
-            <!-- What this list can do; the rarely used ones under "more" -->
-            <FlexLayout x:Name="ActionsBar" Grid.Row="3" Wrap="Wrap" AlignItems="Center">
-                <Button x:Name="TestAllButton" Text="تست دوباره" Style="{StaticResource SecondaryButton}" Clicked="OnTestAgainClicked" Margin="0,0,8,8"
-                        ToolTipProperties.Text="سرورهای این لیست را دوباره روی همین اینترنت تست می‌کند" />
-                <Button x:Name="AddConfigButton" Text="افزودن کانفیگ" Style="{StaticResource SecondaryButton}" Clicked="OnAddCustomConfigClicked" Margin="0,0,8,8"
-                        ToolTipProperties.Text="لینک کانفیگ (vless / vmess / ss / trojan / hysteria2) یا لینک اشتراک خودتان را به لیست شخصی اضافه می‌کند" />
-                <Button x:Name="ListMoreButton" Text="بیشتر…" Style="{StaticResource SecondaryButton}" Clicked="OnListMoreClicked" Margin="0,0,8,8"
-                        ToolTipProperties.Text="ذخیره‌ی سالم‌ها به‌عنوان لیست، اشتراک سالم‌ها، حذف لیست" />
-            </FlexLayout>
-
-            <!-- Choosing several configs to delete; takes the place of the bar above -->
+            <!-- Choosing several configs to delete; the buttons next to the title hide meanwhile -->
             <FlexLayout x:Name="SelectBar" Grid.Row="3" Wrap="Wrap" AlignItems="Center" IsVisible="False">
+                <Button x:Name="MoveMarkedButton" Text="انتقال" Style="{StaticResource SecondaryButton}" Clicked="OnMoveMarkedClicked" Margin="0,0,8,8" />
                 <Button x:Name="DeleteMarkedButton" Text="حذف" Style="{StaticResource SecondaryButton}" TextColor="{StaticResource Danger}" Clicked="OnDeleteMarkedClicked" Margin="0,0,8,8" />
                 <Button x:Name="MarkAllButton" Text="انتخاب همه" Style="{StaticResource SecondaryButton}" Clicked="OnMarkAllClicked" Margin="0,0,8,8" />
                 <Button Text="لغو" Style="{StaticResource SecondaryButton}" Clicked="OnStopSelectingClicked" Margin="0,0,8,8" />
@@ -481,6 +500,15 @@
                 <Label Text="درفش" Style="{StaticResource SectionLabel}" Margin="4,8,4,0" />
                 <Border Style="{StaticResource Card}" Padding="6,0">
                     <VerticalStackLayout Spacing="0">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
+                            <VerticalStackLayout Style="{StaticResource RowText}">
+                                <VerticalStackLayout.GestureRecognizers><TapGestureRecognizer Tapped="OnBetaLabelTapped" /></VerticalStackLayout.GestureRecognizers>
+                                <Label Text="خبر نسخه‌های آزمایشی" Style="{StaticResource RowTitle}" />
+                                <Label Text="نسخه‌ی تازه را زودتر از بقیه بگیرید و امتحان کنید؛ ممکن است مشکل داشته باشد" Style="{StaticResource RowHint}" />
+                            </VerticalStackLayout>
+                            <Switch Grid.Column="1" Style="{StaticResource RowSwitch}" x:Name="BetaCheck" Toggled="OnBetaUpdatesChanged" SemanticProperties.Description="خبر نسخه‌های آزمایشی درفش" />
+                        </Grid>
+                        <BoxView Style="{StaticResource RowDivider}" />
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
                             <VerticalStackLayout Style="{StaticResource RowText}" InputTransparent="True">
                                 <Label Text="لینک اشتراک و QR" Style="{StaticResource RowTitle}" />
@@ -687,9 +715,9 @@
         </Grid>
     </Grid>
 
-    <!-- Opening: the banner and one line of remembrance, over the page while it loads behind (HideOpeningAsync). The logo sits
+    <!-- Opening, only the first time after installing: the banner and one line of remembrance, over the page while it loads behind (ShowOpeningOnceAsync). The logo sits
          where the system's splash screen has it, so it doesn't jump. -->
-    <Grid x:Name="OpeningView" BackgroundColor="{StaticResource Bg}" SafeAreaEdges="None">
+    <Grid x:Name="OpeningView" IsVisible="False" BackgroundColor="{StaticResource Bg}" SafeAreaEdges="None">
         <Grid.GestureRecognizers>
             <TapGestureRecognizer Tapped="OnOpeningTapped" />
         </Grid.GestureRecognizers>

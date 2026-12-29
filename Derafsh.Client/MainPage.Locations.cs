@@ -145,12 +145,11 @@ namespace Derafsh.Client
                     StatusLabel.Text = $"همین الان به سروری در {where} وصل هستید.";
                     return;
                 }
-                StatusLabel.Text = $"در حال رفتن به سروری در {where}…";
                 Disconnect();
                 Task.Delay(500).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(() => OnConnectButtonClicked(this, EventArgs.Empty)));
                 return;
             }
-            StatusLabel.Text = key.Length == 0 ? "سریع‌ترین سرور از هر کشوری انتخاب می‌شود." : $"سرورهای {where} روی همین اینترنت تست می‌شوند…";
+            StatusLabel.Text = key.Length == 0 ? "سریع‌ترین سرور از هر کشوری انتخاب می‌شود." : "";
             if (!_isUpdating) _ = DiscoverAsync(fresh: false);
             _scanAllWhenDone = true;   // بعدش بقیه‌ی مکان‌ها هم، تا ردیف مکان‌ها کامل بمونه
             UpdateHome();

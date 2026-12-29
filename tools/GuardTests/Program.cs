@@ -165,6 +165,8 @@ var both = await ServerProbe.TestManyAsync(links[..2], 6, default, true, true, f
 Check(both.TryGetValue(links[1], out var yt) && yt.video, "video search does not stop at a YouTube-blocked server");
 Handler.BlockYouTubePorts = [];
 await RouteTests.RunAsync(Check);
+BetaTests.Run(Check);
+LinkTests.Run(Check);
 // servers known to work on the new network: go there without waiting for the current one to fail
 foreach (bool works in new[] { true, false })
 {

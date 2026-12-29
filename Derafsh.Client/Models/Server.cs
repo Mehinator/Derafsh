@@ -40,15 +40,13 @@ namespace Derafsh.Client.Models
             }
         }
 
-        // این فیلد تعیین می‌کنه دکمه حذف یا ذخیره بیاد
+        // این فیلد تعیین می‌کنه «حذف از این لیست» بیاد
         private bool _isRemovable;
         public bool IsRemovable
         {
             get => _isRemovable;
-            set { _isRemovable = value; OnPropertyChanged(); OnPropertyChanged(nameof(ShowSave)); }
+            set { _isRemovable = value; OnPropertyChanged(); }
         }
-
-        public bool ShowSave => !IsRemovable;
 
         private bool _isSelected;
         public bool IsSelected { get => _isSelected; set { _isSelected = value; OnPropertyChanged(); } }

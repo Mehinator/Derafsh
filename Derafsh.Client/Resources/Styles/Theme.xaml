@@ -263,6 +263,27 @@
         <Setter Property="Padding" Value="8,0" />
     </Style>
 
+    <!-- Icon buttons next to a page title: frame, 24-unit line icon, an OverlayButton on top -->
+    <Style x:Key="IconFrame" TargetType="Border">
+        <Setter Property="BackgroundColor" Value="Transparent" />
+        <Setter Property="Stroke" Value="{StaticResource BorderStrong}" />
+        <Setter Property="StrokeThickness" Value="1" />
+        <Setter Property="StrokeShape" Value="RoundRectangle 12" />
+        <Setter Property="WidthRequest" Value="44" />
+        <Setter Property="HeightRequest" Value="44" />
+    </Style>
+    <Style x:Key="IconPath" TargetType="Path">
+        <Setter Property="Stroke" Value="{StaticResource TextPrimary}" />
+        <Setter Property="StrokeThickness" Value="2" />
+        <Setter Property="StrokeLineCap" Value="Round" />
+        <Setter Property="StrokeLineJoin" Value="Round" />
+        <Setter Property="WidthRequest" Value="24" />
+        <Setter Property="HeightRequest" Value="24" />
+        <Setter Property="HorizontalOptions" Value="Center" />
+        <Setter Property="VerticalOptions" Value="Center" />
+        <Setter Property="InputTransparent" Value="True" />
+    </Style>
+
     <!-- Small labelled buttons inside each server row -->
     <Style x:Key="RowButton" TargetType="Button">
         <Setter Property="BackgroundColor" Value="Transparent" />

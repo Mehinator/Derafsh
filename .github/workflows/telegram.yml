@@ -25,6 +25,8 @@ permissions:
 
 jobs:
   post:
+    # Test versions (pre-releases, v1.19.0-beta.1) aren't announced in the channel; people who turned them on see them in the app
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

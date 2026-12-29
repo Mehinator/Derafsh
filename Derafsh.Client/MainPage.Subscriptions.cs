@@ -49,7 +49,7 @@ namespace Derafsh.Client
 
         // ردیف‌های ساختگی پنل‌ها («حجم باقی‌مانده: …») سرور نیستن
         private static List<string> SubscriptionLinks(string text) =>
-            ConfigLinkRegex.Matches(ConfigService.ExpandSubscription(text)).Select(m => m.Value.Trim())
+            LinkText.Links.Matches(ConfigService.ExpandSubscription(text)).Select(m => m.Value.Trim())
                            .Where(l => !l.Contains("@0.0.0.0:") && !l.Contains("@127.0.0.1:")).Distinct().ToList();
 
         // بعد از «افزودن کانفیگ» با لینک اشتراک

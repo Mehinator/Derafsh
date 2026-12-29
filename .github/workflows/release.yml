@@ -39,6 +39,17 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      # v1.19.0-beta.2 → DerafshBeta=2 (MSBuild reads the environment); a normal tag → 0
+      - name: Test version number from the tag
+        shell: bash
+        run: |
+          case "$TAG" in
+            v*-beta.*) n="${TAG##*-beta.}" ;;
+            *) n=0 ;;
+          esac
+          [[ "$n" =~ ^[0-9]+$ ]] || { echo "Bad tag $TAG"; exit 1; }
+          echo "DerafshBeta=$n" >> "$GITHUB_ENV"
+
       # nuget.org sometimes answers 503 "server is busy"; a few tries before giving up
       - name: Install the MAUI Windows workload
         shell: pwsh
@@ -143,6 +154,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+
+      # v1.19.0-beta.2 → DerafshBeta=2 (MSBuild reads the environment); a normal tag → 0
+      - name: Test version number from the tag
+        shell: bash
+        run: |
+          case "$TAG" in
+            v*-beta.*) n="${TAG##*-beta.}" ;;
+            *) n=0 ;;
+          esac
+          [[ "$n" =~ ^[0-9]+$ ]] || { echo "Bad tag $TAG"; exit 1; }
+          echo "DerafshBeta=$n" >> "$GITHUB_ENV"
 
       # nuget.org sometimes answers 503 "server is busy"; a few tries before giving up
       - name: Install the MAUI Android workload

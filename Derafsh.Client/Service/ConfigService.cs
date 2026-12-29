@@ -21,12 +21,11 @@ namespace Derafsh.Client.Services
             try
             {
                 var text = File.ReadAllText(path);
-                var regex = new Regex(@"(vmess|vless|ss|trojan|hysteria2?)://[a-zA-Z0-9\-\._~:/\?#@!$&'()*+,;=%]+");
-                var matches = regex.Matches(text);
+                var matches = LinkText.Links.Matches(text);
 
                 foreach (Match match in matches)
                 {
-                    string link = match.Value.Trim().TrimEnd(')', ']', '}', '"', '\'', '`');
+                    string link = LinkText.Trim(match.Value);
                     var s = CreateServerObj(link, isUser);
                     if (s != null) list.Add(s);
                 }

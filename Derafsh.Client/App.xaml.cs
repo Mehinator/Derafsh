@@ -13,9 +13,14 @@ namespace Derafsh.Client
             var window = new Window(new AppShell())
             {
                 Title = "Derafsh",
-                Width = 1000,
-                Height = 780,
+                // قد و عرض یک گوشی: محتوا یک ستون است و در پنجره‌ی پهن عکس وسط فضای خالی می‌افتاد
+                Width = 460,
+                Height = 820,
                 MinimumWidth = 380,
+#if WINDOWS
+                MaximumWidth = 600,
+                IsMaximizable = false,
+#endif
                 MinimumHeight = 560,
             };
 #if WINDOWS

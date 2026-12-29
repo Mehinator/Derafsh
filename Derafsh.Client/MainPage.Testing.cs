@@ -233,33 +233,39 @@ namespace Derafsh.Client
             catch { return false; }
         }
 
-        // ---------- «تست دوباره» ----------
-        // آنلاین: از نو روی همین اینترنت گشته می‌شه (فقط سالم‌ها نمایش داده می‌شن)؛ شخصی و ذخیره‌شده‌ها: همه‌ی ردیف‌ها تست می‌شن
+        // ---------- «تازه کردن» ----------
+        // یک دکمه به‌جای «دریافت لیست تازه» و «تست دوباره»، که فرقشان معلوم نبود. آنلاین: لیست تازه (اگر بیش از یک ربع از قبلی گذشته)
+        // و گشتن از نو روی همین اینترنت؛ اشتراک: اول خود لینک؛ شخصی و ذخیره‌شده: فقط تست همه‌ی ردیف‌ها
         private async void OnTestAgainClicked(object sender, EventArgs e)
         {
             if (_isTestingAll) return;
             _isTestingAll = true;
             TestAllButton.IsEnabled = false;
+            TestIcon.Animate("spin", v => TestIcon.Rotation = v, 0, 360, 16, 1100, Easing.Linear, repeat: () => _isTestingAll);
             try
             {
-                if (_isUpdating)
-                {
-                    StatusLabel.Text = "اول دانلود لیست تمام شود…";
-                    for (int i = 0; _isUpdating && i < 150; i++) await Task.Delay(200);
-                }
+                for (int i = 0; _isUpdating && i < 150; i++) await Task.Delay(200);
                 if (_currentList == ListOnline)
                 {
+                    if (!File.Exists(CloudPath) || DateTime.Now - File.GetLastWriteTime(CloudPath) > TimeSpan.FromMinutes(15)) _listDownloadFailed = !await DownloadFreshListAsync();
                     await DiscoverAsync(fresh: true);
+                    if (_listDownloadFailed) await FetchListThroughServerAsync();
                     ResortList();
                     UpdateOnlineHeader();
                     ShowTestSummary();
                 }
-                else await TestRowsAsync(onlyUntested: false);
+                else
+                {
+                    if (_currentList.StartsWith(SubPrefix)) await RefreshCurrentSubscriptionAsync();
+                    await TestRowsAsync(onlyUntested: false);
+                }
             }
             finally
             {
                 _isTestingAll = false;
                 TestAllButton.IsEnabled = true;
+                TestIcon.AbortAnimation("spin");
+                TestIcon.Rotation = 0;
             }
         }
 
@@ -301,7 +307,6 @@ namespace Derafsh.Client
                     ShowSlowRows(rows);
                     NetworkHistory.Record(config, ok, Math.Max(0, r.speed));
                     done++;
-                    if (!_connecting) StatusLabel.Text = $"تست {Fa(done)} از {Fa(targets.Count)}…";
                 }
                 try
                 {
@@ -350,7 +355,7 @@ namespace Derafsh.Client
             queue.Take(FirstStage).Chunk(FirstStage)
                  .Concat(queue.Skip(FirstStage).Take(SecondStage - FirstStage).Chunk(DiscoverBatch))
                  .Concat(queue.Skip(SecondStage).Chunk(DiscoverBatch));
-        private const string BackgroundTestText = "سرورهای دیگر در پس‌زمینه تست می‌شوند";
+        private string? _noServerNotice;   // «هیچ سروری جواب نداد»؛ با شروع جست‌وجوی بعدی پاک می‌شود
         // وصلیم: همین‌قدر سالم (سرور فعلی و ۵ زاپاس، یکی سریع) برای نگهبان بسه؛ بین دسته‌ها ۲۰ ثانیه مکث؛ و با صفحه‌ی خاموش هیچ.
         // نگهبان خودش هر وقت لازم شد از بقیه‌ی لیست سرور سالم پیدا می‌کنه. روی همراه اول (۳٪ سالم) هر هدف بزرگ‌تری یعنی تست تقریباً
         // کل لیست بعد از هر اتصال: تست کامل ۷ دسامبر ۲۰۲۶ با هدف ۱۰ سالم، تست پس‌زمینه تمام ۱۰ دقیقه ادامه داشت، حتی بیکار
@@ -498,10 +503,8 @@ namespace Derafsh.Client
             UpdateOnlineHeader();
             UpdateEmptyState();
             UpdateHome();
-            // وصلیم (مثلاً اینترنت وسط کار عوض شد): متن تست پس‌زمینه، نه «در حال پیدا کردن…» که تا آخر روی صفحه می‌موند
-            if (!isConnected) StatusLabel.Text = $"در حال پیدا کردن سرورهای سالم روی این اینترنت · {Fa(found)} پیدا شد";
-            else if (!_connecting && (StatusLabel.Text.Length == 0 || StatusLabel.Text.StartsWith(BackgroundTestText)))
-                StatusLabel.Text = $"{BackgroundTestText} · {Fa(found)} سالم";
+            // پیشرفت تست (چندتا پیدا شد، چندتا سریع، چندتا مانده) نشان داده نمی‌شود: کاربر فقط می‌خواهد وصل شود. پیغام قبلی «سروری نبود» می‌رود
+            if (StatusLabel.Text == _noServerNotice) StatusLabel.Text = "";
             try
             {
                 using var sem = new SemaphoreSlim(DiscoverBatches);
@@ -579,12 +582,6 @@ namespace Derafsh.Client
                             stoppedEarly = true;
                             discovery.Cancel();
                         }
-                        if (_connecting && isConnected) return;
-                        if (!isConnected)   // وسط «اتصال» هم؛ قبلاً شمارنده همان‌جا می‌ایستاد و انگار برنامه گیر کرده بود
-                            StatusLabel.Text = $"در حال پیدا کردن سرورهای سالم روی این اینترنت · {Fa(found)} پیدا شد، {Fa(fast)} تا سریع{(_slowCache.Count > 0 ? $"، {Fa(_slowCache.Count)} تا کند" : "")} · {Fa(done)} از {Fa(planned)} تست شد";
-                        // وصلیم: پیشرفت تست پس‌زمینه پیغام‌های مهم‌تر (مثلاً «… قطع شد؛ خودکار به … رفت») رو پاک نکنه
-                        else if (StatusLabel.Text.Length == 0 || StatusLabel.Text.StartsWith(BackgroundTestText))
-                            StatusLabel.Text = $"{BackgroundTestText} · {Fa(found)} سالم · {Fa(done)} از {Fa(planned)}";
                     }
                     Dictionary<string, (int ping, int speed, bool youtube)> results;
                     try { results = await ServerProbe.MeasureManyAsync(chunk, token, (c, r) => MainThread.BeginInvokeOnMainThread(() => Handle(c, r)),
@@ -628,7 +625,6 @@ namespace Derafsh.Client
                         _ = DiscoverAsync(fresh: false, allLocations: true);
                     }
                     if (!_isTestingAll && !_connecting && !isConnected) ShowTestSummary();
-                    else if (isConnected && !_connecting && StatusLabel.Text.StartsWith(BackgroundTestText)) StatusLabel.Text = "";
                     // هیچ سروری جواب نداد (مثلاً گزارش فیبر مخابرات، ۲۰ نوامبر ۲۰۲۶): چند دقیقه بعد با لیست تازه دوباره، خودکار
                     if (found == 0 && !allLocations && !isConnected && !_connecting) ScheduleRetry();
                 }
@@ -636,6 +632,15 @@ namespace Derafsh.Client
         }
 
         // ---------- وقتی هیچ سروری جواب نداد ----------
+        // ویندوز: یک VPN دیگر که کل اینترنت را می‌برد، دلیل محتمل‌تری از سرورهاست؛ جای متن معمولی همین گفته می‌شود
+        private static string NoServerText(string usual)
+        {
+#if WINDOWS
+            if (WinUI.Tunnel.OtherVpn() is { } vpn) return $"یک VPN دیگر روی ویندوز روشن است («{vpn}») و جلوی اتصال درفش را می‌گیرد. آن را خاموش کنید و دوباره امتحان کنید.";
+#endif
+            return usual;
+        }
+
         // قبلاً فقط پیغام می‌داد و می‌ایستاد؛ کاربر باید خودش «دریافت لیست تازه» و «تست دوباره» رو پیدا می‌کرد. حالا ۳، ۵ و ۱۰ دقیقه
         // بعد لیست تازه گرفته می‌شه و همه از نو تست می‌شن (کانفیگ‌های رایگان و فیلتر هر دو زود عوض می‌شن).
         private static readonly int[] RetryMinutes = { 3, 5, 10 };
@@ -648,14 +653,13 @@ namespace Derafsh.Client
             if (_retryRound >= RetryMinutes.Length) return;
             int minutes = RetryMinutes[_retryRound++];
             var cts = _retryCts = new CancellationTokenSource();
-            StatusLabel.Text = (_slowCache.Count > 0 ? "فعلاً فقط سرورهای کند جواب دادند؛ برای پیام می‌توانید وصل شوید." : $"فعلاً هیچ سروری روی این اینترنت جواب نداد{ListAgeSuffix()}.") + $" {Fa(minutes)} دقیقه‌ی دیگر با لیست تازه خودکار دوباره امتحان می‌شود.";
+            StatusLabel.Text = _noServerNotice = NoServerText((_slowCache.Count > 0 ? "الان فقط سرورهای کند جواب می‌دهند." : "الان سروری روی این اینترنت جواب نداد.") + $" {Fa(minutes)} دقیقه‌ی دیگر خودکار دوباره امتحان می‌شود.");
             _ = Task.Delay(TimeSpan.FromMinutes(minutes), cts.Token).ContinueWith(t =>
             {
                 if (t.IsCanceled) return;
                 MainThread.BeginInvokeOnMainThread(async () =>
                 {
                     if (cts.IsCancellationRequested || isConnected || _connecting || _discovering || _isUpdating || _isTestingAll) return;
-                    StatusLabel.Text = "در حال گرفتن لیست تازه و تست دوباره…";
                     await DownloadFreshListAsync();
                     await DiscoverAsync(fresh: true);
                 });
@@ -690,28 +694,16 @@ namespace Derafsh.Client
         private void UpdateOnlineHeader()
         {
             if (_onlineGroup == null) return;
-            int n = _onlineGroup.Count(x => x.Ping is > 0 and < NoReply && !_slowCache.ContainsKey(x.Config));
-            int slow = _onlineGroup.Count(x => x.Ping is > 0 and < NoReply) - n;
-            string where = Locations.Selected.Length > 0 ? $"  ·  {Locations.Describe(Locations.Selected)}" : "";
-            string age = ListAgeSuffix();   // « (لیست ۳ ساعت پیش تازه شده)» → «  ·  لیست ۳ ساعت پیش تازه شده»
-            _onlineGroup.Name = $"آنلاین{where}  ·  {Fa(n)} سرور سالم{(slow > 0 ? $" و {Fa(slow)} کند" : "")} روی این اینترنت"
-                                + (_discovering ? "  ·  در حال تست…" : age.Length > 0 ? "  ·  " + age.Trim().Trim('(', ')') : "");
+            int n = _onlineGroup.Count(x => x.Ping is > 0 and < NoReply);
+            string where = Locations.Selected.Length > 0 ? $"{Locations.Describe(Locations.Selected)}  ·  " : "";
+            _onlineGroup.Name = $"{where}{Fa(n)} سرور سالم{(_discovering ? "  ·  در حال تست…" : "")}";
         }
 
+        // نتیجه‌ی تست در خود لیست دیده می‌شود؛ فقط وقتی هیچ‌کدام جواب ندادند خبر می‌دهد
         private void ShowTestSummary()
         {
-            var working = AllServers.Where(s => s.Ping is > 0 and < NoReply).ToList();
-            if (!working.Any())
-            {
-                StatusLabel.Text = _currentList == ListOnline
-                    ? $"فعلاً هیچ سروری روی این اینترنت جواب نداد{ListAgeSuffix()}."
-                    : "هیچ سروری از این لیست روی این اینترنت جواب نداد.";
-                return;
-            }
-            var best = Ordered(working).First();
-            int video = working.Count(s => s.Speed >= VideoSpeed);
-            StatusLabel.Text = $"{Fa(working.Count)} سرور جواب می‌دهند · {Fa(video)} تا برای ویدیو سریع‌اند · بهترین: {Q(best.City)}"
-                               + (best.Speed > 0 ? $" · {Kbs(best.Speed)}" : "");
+            if (AllServers.Any(s => s.Ping is > 0 and < NoReply)) return;
+            StatusLabel.Text = _noServerNotice = NoServerText(_currentList == ListOnline ? "الان سروری روی این اینترنت جواب نداد." : "هیچ سروری از این لیست جواب نداد.");
         }
 
         // ترتیب ثابت لیست، همه‌جا یکی: ستاره‌دارها اول؛ بعد سرورهای سالم، به ترتیب «سرعت کافی برای ویدیو، سرعت متوسط،

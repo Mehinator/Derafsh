@@ -43,6 +43,7 @@ const TEXT = {
     "اسکرین‌شات هم می‌توانید بفرستید.",
   reportThanks: "ممنون! گزارش‌تان رسید و بررسی می‌شود. اگر چیز دیگری هم هست (مثلاً اسکرین‌شات)، همین الان بفرستید.",
   reportNoInfo: "\n\nبرای بررسی، نسخه‌ی درفش و اینترنت‌تان (مثلاً همراه اول) را هم بنویسید، یا از داخل برنامه «گزارش مشکل» را بزنید تا خودش آماده کند.",
+  reportFailed: "گزارش‌تان به ما نرسید. کمی بعد دوباره بفرستید یا در کانال t.me/DerafshVpn خبر بدهید.",
   reportLimit: "امروز گزارش زیادی فرستاده‌اید؛ فردا دوباره امتحان کنید.",
   download:
     "آخرین نسخه‌ی درفش (ویندوز ۱۰ و ۱۱، اندروید ۶ به بالا):\n" +
@@ -198,15 +199,23 @@ async function onMessage(env, store, msg) {
   if (!inReport && user.mode === "channel" && now - user.mode_at < REPORT_WINDOW)
     return send(env, chat, "لینک کانال پیدا نشد. لینک را به شکل t.me/name یا ‎@name بفرستید.");
 
-  // گزارش: بعد از دکمه‌ی «گزارش مشکل» (تا ۱۵ دقیقه، که اسکرین‌شات‌های بعدی هم برسه)
-  if (inReport) {
+  // گزارش: بعد از دکمه‌ی «گزارش مشکل» (تا ۱۵ دقیقه، که اسکرین‌شات‌های بعدی هم برسه). پیام معمولی بیرون از این حالت هم گزارش است:
+  // ۱.۱۸ ربات را با ?text= باز می‌کند و کسی که تازه Start زده در حالت گزارش نیست؛ مشکلش را می‌نوشت و پیام دور ریخته می‌شد (۲۵ تا ۲۸ دسامبر ۲۰۲۶)
+  const plain = String(chat) !== admin && !text.startsWith("/") && (text.length >= 8 || !msg.text);
+  if (inReport || plain) {
     if (!admin) return send(env, chat, "فعلاً گزارش دریافت نمی‌شود؛ در کانال t.me/DerafshVpn خبر بدهید.");
     const count = await store.countReport(chat);
     if (!count) return send(env, chat, TEXT.reportLimit);
     const who = [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ") + (msg.from?.username ? ` (@${msg.from.username})` : "");
     const header = `#u${chat} گزارش از ${who || "کاربر"}`;
-    if (msg.text) await tg(env, "sendMessage", { chat_id: Number(admin), text: `${header}\n\n${msg.text}`, disable_web_page_preview: true });
-    else await tg(env, "copyMessage", { chat_id: Number(admin), from_chat_id: chat, message_id: msg.message_id, caption: `${header}\n\n${msg.caption || ""}`.trim() });
+    // سقف تلگرام: پیام ۴۰۹۶ و زیرنویس عکس ۱۰۲۴ نویسه؛ بلندتر از آن را رد می‌کند
+    let r;
+    if (msg.text) for (let i = 0; i < msg.text.length; i += 3800) {
+      r = await tg(env, "sendMessage", { chat_id: Number(admin), text: `${header}\n\n${msg.text.slice(i, i + 3800)}`, disable_web_page_preview: true });
+      if (!r.ok) break;
+    }
+    else r = await tg(env, "copyMessage", { chat_id: Number(admin), from_chat_id: chat, message_id: msg.message_id, caption: `${header}\n\n${msg.caption || ""}`.trim().slice(0, 1024) });
+    if (!r?.ok) { console.log("report not delivered", r?.error_code, r?.description); return send(env, chat, TEXT.reportFailed); }
     await store.setMode(chat, "report");   // پنجره‌ی ۱۵ دقیقه از آخرین پیام
     // اولین پیام امروز، بدون نسخه: یک بار پرسیده می‌شود
     return send(env, chat, TEXT.reportThanks + (count === 1 && !fromApp && !VERSION.test(text) ? TEXT.reportNoInfo : ""));

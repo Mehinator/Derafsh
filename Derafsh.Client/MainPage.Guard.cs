@@ -62,14 +62,7 @@ namespace Derafsh.Client
             }
             Preferences.Default.Set("connected_name", spare.Name);
             SetConnState(ConnState.Connected, Q(spare.Name));
-            StatusLabel.Text = reason switch
-            {
-                ConnectionGuard.ReasonManual => $"به سرور {Q(spare.Name)} رفتید",
-                ConnectionGuard.ReasonNetwork => $"اینترنت عوض شد؛ به {Q(spare.Name)} رفت که روی این اینترنت خوب بوده",
-                ConnectionGuard.ReasonSlow => $"{Q(oldName)} کند شده بود؛ خودکار به {Q(spare.Name)} رفت",
-                ConnectionGuard.ReasonVideo => $"{Q(oldName)} ویدیو را رد نمی‌کرد؛ خودکار به {Q(spare.Name)} رفت",
-                _ => $"{Q(oldName)} قطع شد؛ خودکار به {Q(spare.Name)} رفت و وصل ماندید",
-            };
+            StatusLabel.Text = "";   // اسم سرور تازه همان بالا نوشته می‌شود
             UpdateHome();
             UpdatePool();
 #if ANDROID
@@ -102,22 +95,21 @@ namespace Derafsh.Client
                     StatusLabel.Text = "";
                     return;
                 case ConnectionGuard.ReasonOffline:
-                    StatusLabel.Text = "اینترنت دستگاه قطع است. درفش منتظر می‌ماند و وقتی اینترنت برگشت، خودش سرور سالم پیدا می‌کند.";
+                    StatusLabel.Text = "اینترنت جواب نمی‌دهد؛ وقتی برگشت، درفش خودش وصل می‌شود.";
                     return;
                 case ConnectionGuard.ReasonManual:
-                    StatusLabel.Text = "فعلاً سرور سالم دیگری پیدا نشد. چند لحظه بعد دوباره «تعویض سرور» را بزنید.";
+                    StatusLabel.Text = "سرور دیگری جواب نداد. کمی بعد دوباره امتحان کنید.";
                     return;
                 case ConnectionGuard.ReasonPinned:
                     // سرور رو خود کاربر انتخاب کرده: عوض نمی‌شه، فقط خبر
-                    StatusLabel.Text = $"{Q(_currentServer?.City)} الان جواب نمی‌دهد. چون خودتان انتخابش کرده‌اید، درفش عوضش نمی‌کند؛ " +
-                                       "برای رفتن به یک سرور سالم «تعویض سرور» یا «خودکار» را بزنید.";
+                    StatusLabel.Text = $"{Q(_currentServer?.City)} جواب نمی‌دهد. «تعویض سرور» یا «برگشت به سرور خودکار» را بزنید.";
                     _pinnedNotice = StatusLabel.Text;
                     return;
                 case ConnectionGuard.ReasonPinnedBack:
-                    if (StatusLabel.Text == _pinnedNotice) StatusLabel.Text = $"{Q(_currentServer?.City)} دوباره جواب می‌دهد.";
+                    if (StatusLabel.Text == _pinnedNotice) StatusLabel.Text = "";
                     return;
             }
-            StatusLabel.Text = "سرور جواب نمی‌دهد و سرورهای سالم قبلی هم جواب ندادند؛ سرورهای لیست از نو تست می‌شوند…";
+            StatusLabel.Text = "سرور جواب نمی‌دهد؛ درفش دنبال سرور دیگری می‌گردد.";
             // سالم‌های قبلی مردن: لیست از نو روی همین اینترنت تست می‌شه و صف نگهبان پر می‌شه (نگهبان هم خودش بقیه‌ی لیست رو می‌گرده)
             if (!_discovering && !_isUpdating && !_isTestingAll)
                 _ = DiscoverAsync(fresh: true).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(UpdatePool));
@@ -128,7 +120,7 @@ namespace Derafsh.Client
         {
             if (!isConnected) return;
             ManualSwitchButton.IsEnabled = false;
-            StatusLabel.Text = "در حال پیدا کردن سرور سالم دیگری…";
+            StatusLabel.Text = "در حال تعویض سرور…";
             try
             {
                 UpdatePool();
@@ -165,6 +157,7 @@ namespace Derafsh.Client
             if (!isConnected || !File.Exists(spare.ConfigPath)) return false;
             xrayProcess?.Dispose(); xrayProcess = null;
             KillXray();
+            if (await XrayProc.PortTakenAsync(XrayProc.SessionPort)) return false;
             xrayProcess = XrayProc.Start(spare.ConfigPath);
             return await XrayProc.WaitForPortAsync(XrayProc.SessionPort, 6000);
         });
@@ -176,8 +169,31 @@ namespace Derafsh.Client
 
         // ---------- نسخه‌ی تازه ----------
         // DERAFSH_UPDATE_API: فقط برای تست به‌روزرسانی در جا با یه ریلیز ساختگی روی همین کامپیوتر
-        private static readonly string LatestReleaseApi = Environment.GetEnvironmentVariable("DERAFSH_UPDATE_API")
-                                                          ?? "https://api.github.com/repos/Mehinator/Derafsh/releases/latest";
+        // با «نسخه‌های آزمایشی» (تنظیمات) فهرست همه‌ی ریلیزها؛ releases/latest آزمایشی‌ها (pre-release) رو هیچ‌وقت نمی‌ده
+        private static string UpdateApi => Environment.GetEnvironmentVariable("DERAFSH_UPDATE_API")
+            ?? "https://api.github.com/repos/Mehinator/Derafsh/releases" + (BetaUpdates ? "?per_page=10" : "/latest");
+        private static bool BetaUpdates
+        {
+            get => Preferences.Default.Get("beta_updates", false);
+            set => Preferences.Default.Set("beta_updates", value);
+        }
+
+        private async void OnBetaUpdatesChanged(object sender, ToggledEventArgs e)
+        {
+            if (!_optionsReady || BetaUpdates == e.Value) return;
+            BetaUpdates = e.Value;
+            if (_updateCts != null) return;   // وسط دانلود
+            Preferences.Default.Remove("update_dismissed");
+            UpdateBanner.IsVisible = false;
+            _updateTag = null;
+            bool answered = await CheckForUpdateAsync();
+            if (!e.Value || !BetaUpdates || _updateTag != null) return;
+            string notice = answered ? "الان نسخه‌ی آزمایشی تازه‌ای نیست؛ وقتی بیاید همین‌جا خبر می‌دهیم." : "گیت‌هاب جواب نداد؛ درفش بعداً خودش دوباره نگاه می‌کند.";
+            StatusLabel.Text = notice;
+            await Task.Delay(8000);   // جواب همین کلید است؛ روی صفحه‌ی خانه و وسط اتصال نماند
+            if (StatusLabel.Text == notice) StatusLabel.Text = "";
+        }
+
         private string? _updateUrl, _updateTag, _updateDigest;
 
         private void StartUpdateChecks()
@@ -187,8 +203,8 @@ namespace Derafsh.Client
             if (WinUI.SelfUpdate.JustUpdated)
             {
                 // همین الان به‌روز شد: یه خط آروم بالای صفحه (خط وضعیت پایین زود با تست سرورها عوض می‌شه)
-                UpdateText.Text = $"درفش به‌روز شد: نسخه‌ی {typeof(MainPage).Assembly.GetName().Version?.ToString(3)}";
-                UpdateNotes.IsVisible = false;
+                UpdateText.Text = $"درفش به‌روز شد: نسخه‌ی {AppVersion.Current}";
+                UpdateDetailsButton.IsVisible = false;
                 UpdateButton.IsVisible = false;
                 UpdateLaterButton.Text = "بستن";
                 UpdateBanner.IsVisible = true;
@@ -197,16 +213,15 @@ namespace Derafsh.Client
             if (WinUI.SelfUpdate.ShouldReconnect)
                 Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1.5), () => { if (!isConnected && !_connecting) OnConnectButtonClicked(this, EventArgs.Empty); });
 #elif ANDROID
-            var running = typeof(MainPage).Assembly.GetName().Version ?? new Version(0, 0);
-            ApkInstall.Cleanup(running);
+            ApkInstall.Cleanup(AppVersion.Current);
             // همین الان از داخل برنامه به‌روز شد (نصب‌کننده‌ی اندروید درفش قبلی رو بست، و VPN رو هم)؛ اگه قبلش وصل بود، دوباره وصل شو
-            if (Version.TryParse(Preferences.Default.Get(InstallingKey, ""), out var installed) && running >= installed)
+            if (AppVersion.TryParse(Preferences.Default.Get(InstallingKey, ""), out var installed) && AppVersion.Current.CompareTo(installed) >= 0)
             {
                 bool reconnect = Preferences.Default.Get(ReconnectKey, false);
                 Preferences.Default.Remove(InstallingKey);
                 Preferences.Default.Remove(ReconnectKey);
-                UpdateText.Text = $"درفش به‌روز شد: نسخه‌ی {running.ToString(3)}";
-                UpdateNotes.IsVisible = false;
+                UpdateText.Text = $"درفش به‌روز شد: نسخه‌ی {AppVersion.Current}";
+                UpdateDetailsButton.IsVisible = false;
                 UpdateButton.IsVisible = false;
                 UpdateLaterButton.Text = "بستن";
                 UpdateBanner.IsVisible = true;
@@ -221,12 +236,12 @@ namespace Derafsh.Client
             Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(5), async () => await CheckForUpdateAsync());
         }
 
-        private async Task CheckForUpdateAsync()
+        // false: گیت‌هاب جواب نداد
+        private async Task<bool> CheckForUpdateAsync()
         {
             try
             {
-                var current = typeof(MainPage).Assembly.GetName().Version;
-                if (current == null) return;
+                string api = UpdateApi;
                 JsonDocument? doc = null;
                 // اول از راه پروکسی سیستم (اگه وصلیم)، بعد مستقیم، بعد از داخل اتصال خود درفش (اندروید: خود برنامه بیرون از VPN
                 // است و وقتی گیت‌هاب روی این اینترنت بسته‌ست، فقط از داخل اتصال جواب می‌ده)
@@ -238,18 +253,17 @@ namespace Derafsh.Client
                         using var client = way == 2 ? XrayProc.SocksClient(XrayProc.OwnPort, TimeSpan.FromSeconds(15))
                                                     : new HttpClient(new HttpClientHandler { UseProxy = way == 0 }) { Timeout = TimeSpan.FromSeconds(12) };
                         client.DefaultRequestHeaders.UserAgent.ParseAdd("Derafsh-App");   // گیت‌هاب بدون User-Agent جواب نمی‌ده
-                        doc = JsonDocument.Parse(await client.GetStringAsync(LatestReleaseApi));
+                        doc = JsonDocument.Parse(await client.GetStringAsync(api));
                     }
                     catch { }
                 }
-                if (doc == null) return;
+                if (doc == null) return false;
                 using (doc)
                 {
-                    var root = doc.RootElement;
+                    if (AppVersion.Newest(doc.RootElement, out var latest) is not { } root || latest.CompareTo(AppVersion.Current) <= 0) return true;
                     string tag = root.GetProperty("tag_name").GetString() ?? "";
-                    if (!Version.TryParse(tag.TrimStart('v', 'V'), out var latest)) return;
-                    if (latest <= new Version(current.Major, current.Minor, Math.Max(0, current.Build))) return;
-                    if (Preferences.Default.Get("update_dismissed", "") == tag) return;
+                    if (Preferences.Default.Get("update_dismissed", "") == tag) return true;
+                    if (api != UpdateApi) return true;   // همین وسط گزینه‌ی آزمایشی عوض شد؛ جوابِ درخواست تازه معتبره
 
                     // فایل مخصوص همین دستگاه؛ اگه پیدا نشد، صفحه‌ی ریلیز
                     string want = OperatingSystem.IsAndroid()
@@ -265,7 +279,7 @@ namespace Derafsh.Client
                                 digest = a.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
                             }
 
-                    if (_updateCts != null) return;   // همین الان در حال به‌روزرسانیه
+                    if (_updateCts != null) return true;   // همین الان در حال به‌روزرسانیه
                     UpdateButton.IsVisible = true;
                     UpdateLaterButton.Text = "بعداً";
                     _updateUrl = url;
@@ -280,14 +294,14 @@ namespace Derafsh.Client
                     _manualUpdate = !url.EndsWith(".apk", StringComparison.OrdinalIgnoreCase) || ApkInstall.Dir == null;
                     UpdateButton.Text = _manualUpdate ? "دانلود" : "به‌روزرسانی";
 #endif
-                    UpdateText.Text = $"نسخه‌ی تازه‌ی درفش آمده: {latest.ToString(3)}";
-                    string notes = ReleaseHighlights(root.TryGetProperty("body", out var body) ? body.GetString() : null);
-                    UpdateNotes.Text = notes;
-                    UpdateNotes.IsVisible = notes.Length > 0;
+                    UpdateText.Text = $"نسخه‌ی تازه‌ی درفش آمده: {latest}";
+                    _updateNotes = ReleaseHighlights(root.TryGetProperty("body", out var body) ? body.GetString() : null);
+                    UpdateDetailsButton.IsVisible = _updateNotes.Length > 0;
                     UpdateBanner.IsVisible = true;
+                    return true;
                 }
             }
-            catch { }
+            catch { return false; }
         }
 
         // چه چیزهایی عوض شده: همان خط‌های «•» بخش تلگرام یادداشت‌های ریلیز، بدون عنوان و نشانه‌های مارک‌داون
@@ -298,10 +312,13 @@ namespace Derafsh.Client
             var bullets = m.Groups[1].Value.Split('\n')
                 .Select(l => l.Trim())
                 .Where(l => l.StartsWith('•') || l.StartsWith("- "))
-                .Select(l => "• " + Regex.Replace(l.TrimStart('•', '-', ' '), @"\*\*|`|\[([^\]]+)\]\([^)]*\)", "$1").Trim())
-                .Take(4);
-            return string.Join("\n", bullets);
+                .Select(l => "• " + Regex.Replace(l.TrimStart('•', '-', ' '), @"\*\*|`|\[([^\]]+)\]\([^)]*\)", "$1").Trim());
+            return string.Join("\n\n", bullets);
         }
+
+        private string _updateNotes = "";
+        private async void OnUpdateDetailsClicked(object sender, EventArgs e) =>
+            await DisplayAlertAsync($"نسخه‌ی {(_updateTag ?? "").TrimStart('v', 'V')}: چه چیزی عوض شد؟", _updateNotes, "بستن");
 
         private CancellationTokenSource? _updateCts;
 #if WINDOWS || ANDROID

@@ -27,6 +27,43 @@
             <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="Transparent" />
             <SolidColorBrush x:Key="ListViewItemSelectionIndicatorPointerOverBrush" Color="Transparent" />
             <SolidColorBrush x:Key="ListViewItemSelectionIndicatorPressedBrush" Color="Transparent" />
+
+            <!-- Message windows (DisplayAlertAsync, prompts, lists) in Derafsh's colours and font (Resources/Styles/Theme.xaml),
+                 instead of the Windows grey; Android has the same in Platforms/Android/Resources/values/styles.xml -->
+            <FontFamily x:Key="DerafshDialogFont">ms-appx:///Sahel.ttf#Sahel</FontFamily>
+            <CornerRadius x:Key="OverlayCornerRadius">18</CornerRadius>
+            <SolidColorBrush x:Key="ContentDialogBackground" Color="#1D1B38" />
+            <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="Transparent" />
+            <SolidColorBrush x:Key="ContentDialogForeground" Color="#FAF8FF" />
+            <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="#635D88" />
+            <SolidColorBrush x:Key="ContentDialogSeparatorBorderBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="ContentDialogSmokeFill" Color="#B3100F24" />
+
+            <Style x:Key="DerafshDialogButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="FontFamily" Value="{StaticResource DerafshDialogFont}" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="MinHeight" Value="42" />
+                <Setter Property="CornerRadius" Value="14" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="#FAF8FF" />
+                <Setter Property="BorderBrush" Value="#635D88" />
+            </Style>
+            <Style x:Key="DerafshDialogMainButton" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+                <Setter Property="FontFamily" Value="{StaticResource DerafshDialogFont}" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="MinHeight" Value="42" />
+                <Setter Property="CornerRadius" Value="14" />
+                <Setter Property="Background" Value="#FFCA66" />
+                <Setter Property="Foreground" Value="#13122B" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+            </Style>
+            <Style TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
+                <Setter Property="FontFamily" Value="{StaticResource DerafshDialogFont}" />
+                <Setter Property="PrimaryButtonStyle" Value="{StaticResource DerafshDialogMainButton}" />
+                <Setter Property="SecondaryButtonStyle" Value="{StaticResource DerafshDialogButton}" />
+                <Setter Property="CloseButtonStyle" Value="{StaticResource DerafshDialogButton}" />
+            </Style>
         </ResourceDictionary>
     </maui:MauiWinUIApplication.Resources>
 

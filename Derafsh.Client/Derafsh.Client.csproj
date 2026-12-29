@@ -15,9 +15,12 @@
 
 		<ApplicationTitle>Derafsh</ApplicationTitle>
 		<ApplicationId>com.derafsh.client</ApplicationId>
-		<ApplicationDisplayVersion>1.18.0</ApplicationDisplayVersion>
-		<ApplicationVersion>32</ApplicationVersion>
+		<ApplicationDisplayVersion>1.19.0</ApplicationDisplayVersion>
+		<ApplicationVersion>33</ApplicationVersion>
 		<Version>1.7.0</Version>
+		<!-- 0: a final version. For a test version release.yml passes the number from the tag (v1.19.0-beta.2 → 2); see AppVersion.cs -->
+		<DerafshBeta Condition="'$(DerafshBeta)'==''">0</DerafshBeta>
+		<AssemblyVersion>$(ApplicationDisplayVersion).$(DerafshBeta)</AssemblyVersion>
 
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">12.0</SupportedOSPlatformVersion>
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">13.1</SupportedOSPlatformVersion>
@@ -166,8 +169,8 @@
 			<_XrayCoreFiles Include="Core\xray.exe;Core\geoip.dat;Core\geosite.dat;Core\wintun.dll;Core\LICENSE-Xray-core.txt" />
 			<!-- wintun.dll: the Wintun driver for tunnel mode (Platforms/Windows/Tunnel.cs), shipped in the same Xray zip -->
 			<None Remove="@(_XrayCoreFiles)" />
-			<!-- ExcludeFromSingleFile: in the single-file Windows release, Core/ stays a real folder next to Derafsh.exe -->
-			<None Include="@(_XrayCoreFiles)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+			<!-- IfDifferent: the exe in the zip has a fixed old date, so PreserveNewest kept the previous engine in bin. ExcludeFromSingleFile: in the single-file Windows release, Core/ stays a real folder next to Derafsh.exe -->
+			<None Include="@(_XrayCoreFiles)" CopyToOutputDirectory="IfDifferent" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
 		</ItemGroup>
 	</Target>
 

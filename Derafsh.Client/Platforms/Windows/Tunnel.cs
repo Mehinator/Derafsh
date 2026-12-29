@@ -20,7 +20,24 @@ namespace Derafsh.Client.WinUI
     {
         public const string ElevatedArg = "--elevated";
         private const string EnabledKey = "tunnel_mode";
-        private const string AdapterName = "Derafsh";
+        // کارت شبکه هر بار با اسم دیگه‌ای ساخته می‌شه (Derafsh، «Derafsh 2» … «Derafsh 9»). موتور شناسه‌ی کارت رو از روی اسمش می‌سازه و
+        // ویندوز کارت قبلی رو چند ثانیه، گاهی چند دقیقه بعد از قطع برمی‌داره؛ با اسم ثابت، وصل دوباره بیشتر وقت‌ها «کارت شبکه‌ی تونل
+        // ساخته نشد» می‌شد (۲۵ و ۲۸ دسامبر ۲۰۲۶، Wintun: 0xC0000035). شروع از روی ساعت، تا درفشی که تازه باز شده هم به کارت قبلی نخوره.
+        private const string AdapterPrefix = "Derafsh";
+        private static int s_adapterNumber = (int)(Environment.TickCount64 / 1000 % 9);
+        private static string s_adapter = AdapterPrefix;
+        private static bool IsOurs(NetworkInterface n) => n.Name == AdapterPrefix || n.Name.StartsWith(AdapterPrefix + " ", StringComparison.Ordinal);
+        private static string NextAdapter()
+        {
+            var taken = NetworkInterface.GetAllNetworkInterfaces().Select(n => n.Name).ToHashSet();
+            for (int i = 0; i < 9; i++)
+            {
+                s_adapterNumber = s_adapterNumber % 9 + 1;
+                s_adapter = s_adapterNumber == 1 ? AdapterPrefix : $"{AdapterPrefix} {s_adapterNumber}";
+                if (!taken.Contains(s_adapter)) break;
+            }
+            return s_adapter;
+        }
         private const string Gateway = "172.19.0.1/30";
 
         public static bool Enabled
@@ -115,12 +132,26 @@ namespace Derafsh.Client.WinUI
             return result.ToArray();
         }
 
+        // VPN دیگه‌ای که الان کل اینترنت ویندوز رو می‌بره (تونل PattN، v2rayN، WireGuard، …)؛ null یعنی نیست. اتصال درفش هم از داخل
+        // اون رد می‌شه: ۲۸ دسامبر ۲۰۲۶ با تونل روشن PattN همون کانفیگ‌ها ۰ از ۹ وصل شدن، بدونش ۹ از ۹. PPP حساب نیست (مودم ADSL)
+        public static string? OtherVpn()
+        {
+            try
+            {
+                return NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n =>
+                    n.OperationalStatus == OperationalStatus.Up && !IsOurs(n)
+                    && (n.Description + " " + n.Name).ToLowerInvariant() is var d && (d.Contains("wintun") || d.Contains("tap-") || d.Contains("wireguard"))
+                    && n.GetIPProperties().GatewayAddresses.Count > 0)?.Name;
+            }
+            catch { return null; }
+        }
+
         // کارت‌های مجازی (VPNهای دیگه، تونل خود درفش) حساب نیستن
         private static bool IsVirtual(NetworkInterface n)
         {
             if (n.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp) return true;
             string d = (n.Description + " " + n.Name).ToLowerInvariant();
-            return n.Name == AdapterName || d.Contains("wintun") || d.Contains("tap-") || d.Contains("wireguard") || d.Contains("tun") || d.Contains("virtual") || d.Contains("vpn");
+            return IsOurs(n) || d.Contains("wintun") || d.Contains("tap-") || d.Contains("wireguard") || d.Contains("tun") || d.Contains("virtual") || d.Contains("vpn");
         }
 
         private static bool InRange(IPAddress ip, string network, int bits)
@@ -150,9 +181,11 @@ namespace Derafsh.Client.WinUI
             LogBestRoutes("best route before");
             Log("route table before:\n" + Run("route.exe", "print -4", 5000));
 
-            // پروسه‌ای از قبل مونده (مثلاً درفش قبلی وسط کار بسته شده): xray با همین اسم کارت شبکه روشن نمی‌شه
-            foreach (var n in NetworkInterface.GetAllNetworkInterfaces().Where(n => n.Name == AdapterName))
-                Log($"WARNING: an adapter named {AdapterName} already exists ({n.OperationalStatus}); a leftover tunnel xray may be running");
+            foreach (var n in NetworkInterface.GetAllNetworkInterfaces().Where(IsOurs))
+                Log($"an earlier adapter is still there: {n.Name} ({n.OperationalStatus})");
+            bool secondTry = false;
+        again:
+            Log("adapter name: " + NextAdapter());
 
             string config = BuildConfig();
             try { File.WriteAllText(ConfigPath, config); File.Delete(XrayLog); File.Delete(AccessLog); }
@@ -168,6 +201,7 @@ namespace Derafsh.Client.WinUI
                     {
                         FileName = XrayProc.EnginePath, Arguments = $"run -c \"{ConfigPath}\"", WorkingDirectory = CoreDir,
                         CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+                        CreateNewProcessGroup = true,   // Ctrl+Break فقط به خودش برسه (CloseWithCtrlBreak)
                     },
                 };
                 int lines = 0;
@@ -194,14 +228,24 @@ namespace Derafsh.Client.WinUI
                     LogXrayTail(40);
                     return Fail(gen, "موتور تونل بسته شد. جزئیات در tunnel-log.txt کنار موتور.");
                 }
-                tun = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Name == AdapterName && n.OperationalStatus == OperationalStatus.Up
+                tun = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Name == s_adapter && n.OperationalStatus == OperationalStatus.Up
                           && n.GetIPProperties().UnicastAddresses.Any(a => a.Address.AddressFamily == AddressFamily.InterNetwork));
                 if (tun != null) break;
                 await Task.Delay(250);
             }
             if (tun == null)
             {
-                Log($"adapter {AdapterName} did not come up in 15 s");
+                Log($"adapter {s_adapter} did not come up in 15 s");
+                if (!secondTry && gen == s_gen)
+                {
+                    // یک بار دیگه، با اسم بعدی
+                    secondTry = true;
+                    lock (s_lock) { if (s_proc != p) return Cancelled(p); s_proc = null; }
+                    if (!CloseWithCtrlBreak(p)) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
+                    p.Dispose();
+                    if (gen != s_gen) return Cancelled(null);
+                    goto again;
+                }
                 LogInterfaces("interfaces now:");
                 LogXrayTail(40);
                 return Fail(gen, "کارت شبکه‌ی تونل ساخته نشد.");
@@ -317,7 +361,7 @@ namespace Derafsh.Client.WinUI
             try
             {
                 Thread.Sleep(500);
-                var left = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Name == AdapterName);
+                var left = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Name == s_adapter);
                 Log(left == null ? "adapter removed" : $"WARNING: adapter still present ({left.OperationalStatus})");
                 Log($"best route to 1.1.1.1 now: {Describe(BestIndex("1.1.1.1"))}");
                 LogAccessSummary();
@@ -335,9 +379,9 @@ namespace Derafsh.Client.WinUI
         }
 
         // Ctrl+Break، نه Ctrl+C: xray‌ای که درفش (برنامه‌ی بدون کنسول) روشن کرده Ctrl+C رو نمی‌گیره، ولی Ctrl+Break رو مثل
-        // Ctrl+C می‌فهمه و تمیز بسته می‌شه (تست ۱۴ دسامبر: حدود ۲۰ میلی‌ثانیه، کد خروج ۰). همون رویداد به خود درفش هم می‌رسه،
-        // پس یه گیرنده که نذاره درفش باهاش بسته بشه، بعد از وصل شدن به کنسول xray (قبلش ثبت بشه اثری نداره: تست اول،
-        // درفش با «قطع اتصال» خودش بسته شد). گیرنده تا بسته شدن xray و کمی بعدش می‌مونه چون رویداد روی یه رشته‌ی جدا می‌رسه.
+        // Ctrl+C می‌فهمه و تمیز بسته می‌شه (تست ۱۴ دسامبر: حدود ۲۰ میلی‌ثانیه، کد خروج ۰). xray توی گروه پروسه‌ی جدای خودشه و رویداد
+        // فقط به همون گروه فرستاده می‌شه. تا ۱.۱۸ به کل کنسول می‌رفت (گروه ۰)، یعنی به خود درفش هم، و درفش گاهی با «قطع اتصال»
+        // بی‌صدا بسته می‌شد (دو بار، ۲۵ دسامبر ۲۰۲۶). گیرنده فقط برای احتیاط مونده.
         private delegate bool ConsoleHandler(uint ctrlType);
         private static readonly ConsoleHandler s_swallow = _ => true;
         private static readonly object s_console = new();
@@ -351,7 +395,7 @@ namespace Derafsh.Client.WinUI
                     if (!AttachConsole((uint)p.Id)) { Log("AttachConsole failed: " + Marshal.GetLastWin32Error()); return false; }
                     handler = SetConsoleCtrlHandler(s_swallow, true);
                     if (!handler) { Log("SetConsoleCtrlHandler failed: " + Marshal.GetLastWin32Error()); FreeConsole(); return false; }
-                    bool sent = GenerateConsoleCtrlEvent(1, 0);   // CTRL_BREAK_EVENT
+                    bool sent = GenerateConsoleCtrlEvent(1, (uint)p.Id);   // CTRL_BREAK_EVENT
                     FreeConsole();
                     bool exited = sent && p.WaitForExit(5000);
                     Thread.Sleep(300);
@@ -378,7 +422,7 @@ namespace Derafsh.Client.WinUI
                     ["protocol"] = "tun",
                     ["settings"] = new JsonObject
                     {
-                        ["name"] = AdapterName,
+                        ["name"] = s_adapter,
                         ["mtu"] = 1500,
                         ["gateway"] = new JsonArray(Gateway),
                         ["dns"] = new JsonArray("1.1.1.1"),

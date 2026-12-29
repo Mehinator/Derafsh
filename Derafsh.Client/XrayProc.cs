@@ -171,6 +171,21 @@ namespace Derafsh.Client
         }
 #endif
 
+#if WINDOWS
+        // قبل از روشن کردن موتور اتصال: پورتش هنوز گرفته است؟ (موتوری که از قبل مانده و مثلاً با دسترسی مدیر روشن شده را درفش معمولی
+        // نمی‌تواند ببندد؛ موتور تازه پورت نمی‌گرفت ولی چون پورت «باز» بود، درفش به همان موتور قدیمی وصل می‌شد). تا یک ثانیه برای بسته شدن قبلی
+        public static async Task<bool> PortTakenAsync(int port)
+        {
+            for (int i = 0; i < 10; i++)
+            {
+                try { if (System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().All(e => e.Port != port)) return false; }
+                catch { return false; }
+                await Task.Delay(100);
+            }
+            return true;
+        }
+#endif
+
         public void Kill()
         {
 #if ANDROID

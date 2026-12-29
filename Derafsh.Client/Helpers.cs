@@ -7,18 +7,6 @@ using System.Collections.ObjectModel; // برای ObservableCollection
 
 namespace Derafsh.Client
 {
-    // ==================== لاگ ====================
-    public static class DebugLog
-    {
-        private static readonly string LogPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "derafsh_debug.txt");
-        public static void Write(string msg)
-        {
-#if DEBUG
-            try { File.AppendAllText(LogPath, $"{DateTime.Now:HH:mm:ss} > {msg}{Environment.NewLine}"); } catch { }
-#endif
-        }
-    }
-
     // ==================== مبدل‌ها (Converters) ====================
     public class BoolToColorConverter : IValueConverter
     {

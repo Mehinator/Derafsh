@@ -22,6 +22,7 @@ namespace Derafsh.Client
 #endif
             FragmentCheck.IsToggled = SessionConfig.FragmentTls;
             ReportsCheck.IsToggled = CommunityReports.Enabled;
+            BetaCheck.IsToggled = BetaUpdates;
             CleanIpEntry.Text = SessionConfig.CleanIp;
             AppsList.ItemsSource = _appRows;
             (AppBypass.OnlySelected ? OnlyAppsMode : AllAppsMode).IsChecked = true;
@@ -35,6 +36,7 @@ namespace Derafsh.Client
 
         private void OnIranDirectLabelTapped(object sender, TappedEventArgs e) => IranDirectCheck.IsToggled = !IranDirectCheck.IsToggled;
         private void OnFragmentLabelTapped(object sender, TappedEventArgs e) => FragmentCheck.IsToggled = !FragmentCheck.IsToggled;
+        private void OnBetaLabelTapped(object sender, TappedEventArgs e) => BetaCheck.IsToggled = !BetaCheck.IsToggled;
         private void OnReportsLabelTapped(object sender, TappedEventArgs e) => ReportsCheck.IsToggled = !ReportsCheck.IsToggled;
 
         // آی‌پی تمیز کلودفلر (ConfigService.CleanIp): فقط IP خود کلودفلر قبوله. کانفیگ‌های پشت کلودفلر از نو تست می‌شن، و اگه

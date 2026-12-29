@@ -40,15 +40,15 @@ namespace Derafsh.Client
         }
 
         // فایل‌های نسخه‌هایی که الان نصب‌ان یا قدیمی‌ترن (هر کدوم ۳۰ تا ۶۰ مگابایت)
-        public static void Cleanup(Version current)
+        public static void Cleanup(AppVersion current)
         {
             try
             {
                 if (Dir is not { } dir || !Directory.Exists(dir)) return;
                 foreach (var f in Directory.GetFiles(dir))
                 {
-                    var m = Regex.Match(Path.GetFileName(f), @"v(\d+\.\d+\.\d+)");
-                    if (!m.Success || !Version.TryParse(m.Groups[1].Value, out var v) || v <= current) File.Delete(f);
+                    var m = Regex.Match(Path.GetFileName(f), @"v(\d+\.\d+\.\d+(?:-beta\.\d+)?)");
+                    if (!m.Success || !AppVersion.TryParse(m.Groups[1].Value, out var v) || v.CompareTo(current) <= 0) File.Delete(f);
                 }
             }
             catch { }

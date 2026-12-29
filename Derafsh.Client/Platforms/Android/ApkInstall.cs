@@ -39,11 +39,34 @@ namespace Derafsh.Client
             else { intent.AddFlags(ActivityFlags.NewTask); ctx.StartActivity(intent); }
         }
 
+        // کپی فایل نصب خود درفش با اسم خوانا (اسم اصلی base.apk است و بیرون از برنامه خوانده نمی‌شود). پوشه‌ی cache، که Share از راه
+        // FileProvider می‌فرستد. نوع پردازنده مثل فایل‌های گیت‌هاب توی اسم می‌آید: فایل arm64 روی گوشی ۳۲ بیتی نصب نمی‌شود
+        private static string ShareDir => Path.Combine(FileSystem.CacheDirectory, "share");
+        public static string CopyForSharing()
+        {
+            string source = Android.App.Application.Context.ApplicationInfo!.SourceDir!;
+            string kind;
+            using (var zip = System.IO.Compression.ZipFile.OpenRead(source))
+            {
+                bool Has(string abi) => zip.Entries.Any(x => x.FullName.StartsWith($"lib/{abi}/"));
+                kind = !Has("armeabi-v7a") ? "arm64" : Has("arm64-v8a") ? "universal" : "armv7";
+            }
+            var v = AppVersion.Current;
+            string file = Path.Combine(ShareDir, $"Derafsh-v{v.Number.ToString(3)}{(v.Beta > 0 ? $"-beta.{v.Beta}" : "")}-Android-{kind}.apk");
+            if (File.Exists(file) && new FileInfo(file).Length == new FileInfo(source).Length) return file;
+            if (Directory.Exists(ShareDir)) Directory.Delete(ShareDir, true);
+            Directory.CreateDirectory(ShareDir);
+            File.Copy(source, file, true);
+            return file;
+        }
+
         // فایل‌های نسخه‌هایی که الان نصب‌ان یا قدیمی‌ترن (هر کدوم ۳۰ تا ۶۰ مگابایت)
         public static void Cleanup(AppVersion current)
         {
             try
             {
+                // کپی فرستادن: یک روز می‌ماند، شاید برنامه‌ی مقصد هنوز در حال خواندنش باشد
+                if (Directory.Exists(ShareDir) && Directory.GetCreationTimeUtc(ShareDir) < DateTime.UtcNow.AddDays(-1)) Directory.Delete(ShareDir, true);
                 if (Dir is not { } dir || !Directory.Exists(dir)) return;
                 foreach (var f in Directory.GetFiles(dir))
                 {

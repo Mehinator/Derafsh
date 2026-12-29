@@ -509,6 +509,19 @@
                             <Switch Grid.Column="1" Style="{StaticResource RowSwitch}" x:Name="BetaCheck" Toggled="OnBetaUpdatesChanged" SemanticProperties.Description="خبر نسخه‌های آزمایشی درفش" />
                         </Grid>
                         <BoxView Style="{StaticResource RowDivider}" />
+                        <!-- فقط اندروید: برنامه‌ی ویندوز یک پوشه است، نه یک فایل نصب -->
+                        <VerticalStackLayout Spacing="0" IsVisible="{OnPlatform Default=False, Android=True}">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
+                                <VerticalStackLayout Style="{StaticResource RowText}" InputTransparent="True">
+                                    <Label Text="فرستادن درفش به دیگران" Style="{StaticResource RowTitle}" />
+                                    <Label Text="خود فایل نصب، با تلگرام یا بدون اینترنت با Quick Share" Style="{StaticResource RowHint}" />
+                                </VerticalStackLayout>
+                                <Path Grid.Column="1" Data="M15,5 L8,12 L15,19" Style="{StaticResource RowChevron}" />
+                                <Button Grid.ColumnSpan="2" Margin="-10,0" Style="{StaticResource OverlayButton}" Clicked="OnSendAppClicked"
+                                        SemanticProperties.Description="فرستادن درفش به دیگران" />
+                            </Grid>
+                            <BoxView Style="{StaticResource RowDivider}" />
+                        </VerticalStackLayout>
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
                             <VerticalStackLayout Style="{StaticResource RowText}" InputTransparent="True">
                                 <Label Text="لینک اشتراک و QR" Style="{StaticResource RowTitle}" />

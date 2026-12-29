@@ -835,6 +835,27 @@ namespace Derafsh.Client
             await Navigation.PushModalAsync(new QrPage(string.IsNullOrEmpty(s.City) ? "کانفیگ" : s.City, s.Config,
                 "با دوربین برنامه‌ی VPN یک گوشی دیگر اسکن کنید، مثلاً v2rayNG یا Hiddify یا V2Box یا Streisand. یا لینک را کپی کنید یا بفرستید."));
 
+        // فرستادن خود برنامه: فایل نصبی که روی همین گوشی هست، برای کسی که گیت‌هاب برایش باز نمی‌شود
+        private bool _sendingApp;
+        private async void OnSendAppClicked(object sender, EventArgs e)
+        {
+#if ANDROID
+            if (_sendingApp) return;
+            _sendingApp = true;
+            try
+            {
+                if (AppVersion.Current.Beta > 0 && !await DisplayAlertAsync("این نسخه آزمایشی است",
+                        "شاید مشکل داشته باشد. فقط برای کسی بفرستید که می‌خواهد در تست کمک کند.", "فرستادن", "لغو")) return;
+                string apk = await Task.Run(ApkInstall.CopyForSharing);
+                await Share.Default.RequestAsync(new ShareFileRequest("درفش", new ShareFile(apk, "application/vnd.android.package-archive")));
+            }
+            catch { StatusLabel.Text = "فایل برنامه آماده نشد. شاید حافظه‌ی گوشی پر است."; }
+            finally { _sendingApp = false; }
+#else
+            await Task.CompletedTask;
+#endif
+        }
+
         // لینک اشتراک درفش (برای آیفون و برنامه‌های دیگر)، با QR
         private async void OnShareSubscriptionClicked(object sender, EventArgs e) =>
             await Navigation.PushModalAsync(new QrPage("لینک اشتراک درفش", SubscriptionUrl,

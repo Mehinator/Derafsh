@@ -185,6 +185,12 @@
    "ok": 0,
    "tested": 0
   },
+  "vpnbolt": {
+   "at": 1798563609,
+   "name": "vpnbolt",
+   "ok": 0,
+   "tested": 0
+  },
   "vpncenter5": {
    "at": 1798051730,
    "name": "Vpncenter5",

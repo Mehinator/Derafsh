@@ -1,5 +1,6 @@
 using System.Net;
 using Derafsh.Client;
+using SlowVideo = Derafsh.Client.ConnectionGuard.SlowVideo;
 
 // The linked guard runs unchanged. Network, engine, storage and UI services are fakes.
 using var temp = new TemporaryDirectory();
@@ -30,6 +31,103 @@ foreach (var (cf, cdn, video, replacement) in new[]
     Check(await ConnectionGuard.DownloadOkAsync(1, true, default) == video, $"video {cf}/{cdn}");
     Check(await ConnectionGuard.DownloadOkAsync(1, false, default) == replacement, $"download {cf}/{cdn}");
 }
+Handler.CloudflareBytes = 0;
+Handler.FallbackBytes = 135_668;
+var fallbackSample = await ConnectionGuard.VerifiedBytesAsync(1, true, default);
+Check(fallbackSample == 135_668, "use the actual size of the completed alternate sample");
+Check(ConnectionGuard.SampleKiBps(fallbackSample, 2540) == 52, "alternate sample stays below the video threshold");
+Check(ConnectionGuard.SampleKiBps(400_000, 2540) == 153, "full video sample retains its rate");
+Handler.CloudflareBytes = 400_123;
+Check(await ConnectionGuard.VerifiedBytesAsync(1, true, default) == 400_123, "include the last read in the sample");
+Handler.CloudflareBytes = 60_808;
+Check(await ConnectionGuard.VerifiedBytesAsync(1, true, default) == 0, "partial primary is not a verified sample");
+Handler.SampleBytes = 400_000;
+Check(await ConnectionGuard.VerifiedBytesAsync(1, true, default) == 400_000 && Handler.RangeEnd == 399_999, "full independent video range recovers a truncated primary");
+Handler.SampleBytes = 96_000;
+Check((await ConnectionGuard.MeasureDownloadAsync(1, 5, 200_000)).speed == 0, "two incomplete downloads never add up");
+Handler.SampleBytes = 400_000;
+Handler.WrongType = true;
+Check(await ConnectionGuard.VerifiedBytesAsync(1, true, default) == 0, "reject an HTML error page in place of the sample");
+Handler.WrongType = false;
+int retries = Handler.SampleCalls;
+Check(await ConnectionGuard.VerifiedBytesAsync(1, true, new CancellationToken(true)) == 0 && Handler.SampleCalls == retries, "cancel before retry");
+Handler.CloudflareBytes = 600000;
+Check(await ConnectionGuard.DownloadOkAsync(1, true, default) && Handler.SampleCalls == retries, "healthy primary needs no independent sample");
+Handler.SampleBytes = 0;
+Handler.VerifyDelay = true;
+var verifyClock = System.Diagnostics.Stopwatch.StartNew();
+var verified = await ConnectionGuard.VerifySwitchAsync(default);
+Check(verified.alive && verified.downloaded && Handler.Overlap, "post-switch liveness and transfer run together");
+Console.WriteLine($"Parallel checks took {verifyClock.ElapsedMilliseconds} ms for two 400 ms operations");
+Handler.VerifyDelay = false;
+Handler.CloudflareBytes = 48_000;
+var rejected = await ConnectionGuard.VerifySwitchAsync(default);
+Check(rejected.alive && !rejected.downloaded, "a 204 alone cannot approve a replacement");
+Handler.SlowPlain = true;
+Handler.CloudflareBytes = 600000;
+using (var limit = new CancellationTokenSource(2000))
+{
+    var ready = await ServerProbe.TestManyAsync(new[] { "https://video.invalid" }, 6, limit.Token, true, true, true);
+    Check(ready.Count == 1 && ready.Values.Single().video && !limit.IsCancellationRequested, "successful video probe does not wait for a hanging plain probe");
+}
+Handler.SlowPlain = false;
+Handler.CloudflareBytes = 180_000;
+Handler.FallbackBytes = 135_668;
+Check(await ConnectionGuard.DownloadOkAsync(1, false, default), "old small test alone accepts a short transfer");
+Check((await ServerProbe.TestManyAsync(new[] { "https://short.invalid" }, 4, default, true, false, true, fullSample: true)).Count == 0,
+      "manual replacement cannot win on 180 KB");
+Handler.CloudflareBytes = 0;
+Check(await ConnectionGuard.VerifiedBytesAsync(1, true, default, true, fullSample: true) == 0, "small subscription cannot qualify a new video server");
+Handler.SampleBytes = 400_000;
+Check((await ServerProbe.TestManyAsync(new[] { "https://sample.invalid" }, 4, default, true, false, true, fullSample: true)).Count == 1,
+      "independent full range can qualify a manual replacement");
+int cfCount = Handler.ActiveChecks;
+Check((await ConnectionGuard.CheckVideoAsync(true, default, independent: true)).download && cfCount == Handler.ActiveChecks,
+      "confirm a failed transfer without repeating Cloudflare");
+Handler.BadNames = true;   // the server's own DNS is broken: kept as a spare only, whatever its download speed
+Handler.SampleBytes = 400_000;
+Handler.CloudflareBytes = 600000;
+var badNames = await ServerProbe.TestManyAsync(new[] { "https://names.invalid" }, 6, default, true, false, true);
+Check(badNames.Count == 1 && !badNames.Values.Single().video, "a server with broken DNS stays a spare");
+Check(!(await ServerProbe.MeasureManyAsync(new[] { "https://names.invalid" }, default)).Values.Single().youtube, "broken DNS puts a listed server last");
+Handler.BadNames = false;
+Check((await ServerProbe.MeasureManyAsync(new[] { "https://names.invalid" }, default)).Values.Single().youtube, "working DNS keeps its place");
+Handler.CloudflareBytes = 0;
+Handler.SampleDelay = 6000;   // the first byte comes late, as on MCI: slow to start is not a dead server
+Check((await ConnectionGuard.CheckVideoAsync(true, default, independent: true)).download, "a late start does not confirm a failure");
+Handler.SampleDelay = 0;
+Handler.RejectSampleHost = true;
+var smallVideo = await ConnectionGuard.CheckVideoAsync(false, default);
+Check(smallVideo.download && smallVideo.youtube && !smallVideo.fullSample, "403 plus a small completed fallback is live, not a full segment");
+var weakReading = ConnectionGuard.RecordVideoSpeed(SlowVideo.None, true, 52, smallVideo.fullSample);
+Check(weakReading == SlowVideo.Small && ConnectionGuard.RecordVideoSpeed(weakReading, true, 51, false) == SlowVideo.Small,
+      "repeated small downloads cannot confirm low video capacity");
+int cfBefore = Handler.ActiveChecks, cdnBefore = Handler.FallbackCalls, pngBefore = Handler.SampleCalls;
+var verifiedVideo = await ConnectionGuard.CheckVideoAsync(false, default,
+    independent: ConnectionGuard.UseIndependentVideoSample(weakReading, 0, false));
+Check(!ConnectionGuard.UseIndependentVideoSample(SlowVideo.None, 1, false) &&
+      ConnectionGuard.UseIndependentVideoSample(SlowVideo.None, 1, true) &&
+      !ConnectionGuard.UseIndependentVideoSample(SlowVideo.Full, 0, false),
+      "independent failure returns to primary, primary failure uses independent, full sample keeps ordinary checks");
+Check(verifiedVideo.fullSample && verifiedVideo.download && verifiedVideo.youtube && Handler.RangeEnd == 399_999 &&
+      cfBefore == Handler.ActiveChecks && cdnBefore == Handler.FallbackCalls && Handler.SampleCalls == pngBefore + 1,
+      "second capacity reading uses just one independent 400 KB download");
+Check(ConnectionGuard.RecordVideoSpeed(weakReading, true, 230, verifiedVideo.fullSample) == SlowVideo.None,
+      "a fast full segment clears a misleading fallback");
+Check(ConnectionGuard.RecordVideoSpeed(weakReading, true, 88, verifiedVideo.fullSample) == SlowVideo.Confirmed,
+      "a second slow full segment confirms weak capacity");
+Check(ConnectionGuard.RecordVideoSpeed(SlowVideo.None, true, 52, true) == SlowVideo.Full &&
+      ConnectionGuard.RecordVideoSpeed(SlowVideo.Full, true, 52, true) == SlowVideo.Confirmed,
+      "two full slow samples can still trigger a search");
+Check(ConnectionGuard.RecordVideoSpeed(SlowVideo.Full, true, 52, false) == SlowVideo.Small &&
+      ConnectionGuard.RecordVideoSpeed(SlowVideo.Full, false, 52, true) == SlowVideo.None &&
+      ConnectionGuard.RecordVideoSpeed(SlowVideo.Full, true, MainPage.VideoSpeed, true) == SlowVideo.None,
+      "small confirmation, idle traffic and adequate capacity never trigger a search");
+Handler.SampleBytes = 135_668;
+Check(!(await ConnectionGuard.CheckVideoAsync(false, default, independent: true)).download, "incomplete independent segment cannot confirm capacity");
+Handler.RejectSampleHost = false;
+Handler.SampleBytes = 0;
+Handler.FallbackBytes = 0;
 Handler.CloudflareBytes = 48000;
 Check(await ConnectionGuard.MeasureSpeedAsync(1) == 0, "truncated download excluded");
 Handler.FallbackBytes = 147088;
@@ -348,6 +446,10 @@ sealed class TemporaryDirectory : IDisposable
 }
 class Handler(int port) : HttpMessageHandler
 {
+    public static bool WrongType, VerifyDelay, Overlap, SlowPlain, RejectSampleHost;
+    public static bool BadNames;
+    public static int SampleBytes, SampleCalls, Pending, SampleDelay;
+    public static long? RangeEnd;
     public static int CloudflareBytes, FallbackBytes, FallbackCalls;
     public static bool Block, VideoDownload, Race;
     public static bool StallActive;
@@ -361,12 +463,37 @@ class Handler(int port) : HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken token)
     {
         var host = req.RequestUri!.Host;
+        if (SlowPlain && host.Contains("gstatic")) await Task.Delay(Timeout.Infinite, token);
+        if (VerifyDelay)
+        {
+            Interlocked.Increment(ref Pending);
+            try
+            {
+                if (host == "speed.cloudflare.com" && Pending > 1) Overlap = true;
+                await Task.Delay(400, token);
+            }
+            finally { Interlocked.Decrement(ref Pending); }
+        }
+        if (BadNames && host == "one.one.one.one") throw new HttpRequestException("no such host");
+        if (host == "raw.githubusercontent.com")
+        {
+            Interlocked.Increment(ref SampleCalls);
+            if (SampleDelay > 0) await Task.Delay(SampleDelay, token);
+            RangeEnd = req.Headers.Range?.Ranges.Single().To;
+            if (SampleBytes == 0) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            var size = Math.Min(SampleBytes, (int)RangeEnd!.Value + 1);
+            var content = new ByteArrayContent(new byte[size]);
+            content.Headers.ContentType = new(WrongType ? "text/html" : "image/png");
+            content.Headers.ContentRange = new(0, size - 1, 680_564);
+            return new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content };
+        }
         if (DeadCurrent && port == XrayProc.OwnPort) await Task.Delay(Timeout.Infinite, token);
         if (host.Contains("googlevideo") && BlockYouTubePorts.Contains(port)) throw new HttpRequestException("blocked");
         if (host == "cdn.jsdelivr.net") Interlocked.Increment(ref FallbackCalls);
         if (port == XrayProc.OwnPort && host == "speed.cloudflare.com")
         {
             ActiveChecks++;
+            if (RejectSampleHost) return new HttpResponseMessage(HttpStatusCode.Forbidden);
             if (HangAfterBurst)
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BurstStream()) };
         }

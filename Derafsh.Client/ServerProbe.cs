@@ -95,10 +95,29 @@ namespace Derafsh.Client
         // انتخاب کرده بود youtube.com رو باز می‌کردن ولی googlevideo و ytimg رو بسته بودن، و ویدیو پخش نمی‌شد.
         public const string VideoUrl = "https://rr1---sn-4g5ednsz.googlevideo.com/generate_204";
 
+        // DNS خود سرور سالم است؟ بعضی سرورهای رایگان اسم سایت را از داخل اتصال می‌خوانند و با DNS خرابشان دوباره پیدایش می‌کنند؛ حتی
+        // وقتی آدرس آماده بگیرند. تست روی گوشی (۲۹ دسامبر ۲۰۲۶، همراه اول): روی این سرورها حدود یک‌چهارم اتصال‌های تازه دقیقاً ۵ ثانیه
+        // معطل می‌ماند (مکث ریلز و یوتیوب) و این اسم هیچ‌وقت باز نمی‌شد؛ روی سرورهای دیگر باز می‌شد و از ۲۱۳ اتصال یکی هم معطل نماند.
+        private const string NameUrl = "https://one.one.one.one/cdn-cgi/trace";
+        private static async Task<bool> NamesOkAsync(int port, CancellationToken token)
+        {
+            for (int i = 0; i < 2 && !token.IsCancellationRequested; i++)   // یک بار گم شدن بسته، سرور سالم را ته صف نبرد
+            {
+                try
+                {
+                    using var client = XrayProc.SocksClient(port, TimeSpan.FromSeconds(4));
+                    using var res = await client.GetAsync(NameUrl, HttpCompletionOption.ResponseHeadersRead, token);
+                    return true;
+                }
+                catch { }
+            }
+            return false;
+        }
+
         // موقع تعویض، دانلود را روی پورت آزمایشی بررسی کن تا اتصال کاربر برای امتحان هر زاپاس قطع نشود.
         public static async Task<Dictionary<string, (int ping, bool video)>> TestManyAsync(IReadOnlyList<string> links, int timeoutSeconds,
                                                                                     CancellationToken token, bool verifyDownload = false, bool videoDownload = false,
-                                                                                    bool firstVerified = false, Action<string, int>? onWeak = null)
+                                                                                    bool firstVerified = false, Action<string, int>? onWeak = null, bool fullSample = false)
         {
             var result = new Dictionary<string, (int ping, int speed, bool youtube)>();
             using var slots = new SemaphoreSlim(firstVerified ? 4 : 2);
@@ -106,7 +125,7 @@ namespace Derafsh.Client
             var ct = batch.Token;
             await RunAsync(await BuildAsync(links), async (port, link) =>
             {
-                var (ping, video) = await ProbeAsync(port, timeoutSeconds, ct, firstVerified && !videoDownload);
+                var (ping, video) = await ProbeAsync(port, timeoutSeconds, ct, firstVerified && !videoDownload, firstVerified && videoDownload);
                 if (ping > 0 && verifyDownload)
                 {
                     // لغو یک درخواستِ منتظر نباید نتیجهٔ موفق را در WhenAll از بین ببرد.
@@ -115,11 +134,15 @@ namespace Derafsh.Client
                     try
                     {
                         if (ct.IsCancellationRequested) return (0, 0, false);
-                        bool downloads = await ConnectionGuard.DownloadOkAsync(port, videoDownload, ct);
+                        var names = NamesOkAsync(port, ct);
+                        bool downloads = await ConnectionGuard.VerifiedBytesAsync(port, videoDownload || fullSample, ct, watchStall: firstVerified, fullSample: fullSample) > 0;
                         if (ct.IsCancellationRequested) return (0, 0, false);
                         if (!downloads) { onWeak?.Invoke(link, ping); return (0, 0, false); }   // جواب می‌دهد، ولی دانلودش کند است یا می‌ایستد
-                        // دنبال سرور ویدیو: سروری که یوتیوب را بسته فقط ذخیره است؛ منتظر بقیه بمان
-                        if (firstVerified && (video || !videoDownload)) batch.Cancel();
+                        // دنبال سرور ویدیو: سروری که یوتیوب را بسته فقط ذخیره است؛ منتظر بقیه بمان. سروری که DNS خراب دارد همیشه
+                        bool resolves = await names;
+                        if (ct.IsCancellationRequested) return (0, 0, false);
+                        if (!resolves) video = false;
+                        if (firstVerified && resolves && (video || !videoDownload)) batch.Cancel();
                     }
                     finally { slots.Release(); }
                 }
@@ -242,6 +265,7 @@ namespace Derafsh.Client
                     if (warm.StatusCode != System.Net.HttpStatusCode.NoContent) return (0, 0, false);
                 // یوتیوب همزمان با پینگ و سرعت (قبلاً بعدشون، تا ۸ ثانیه‌ی دیگه برای هر سرور سالم)
                 var youtubeTask = YouTubeAsync();
+                var namesTask = NamesOkAsync(port, token);
                 async Task<bool> YouTubeAsync()
                 {
                     try
@@ -275,14 +299,14 @@ namespace Derafsh.Client
                 if (speed < MainPage.MinUsefulSpeed && received >= MainPage.SlowBytes && !token.IsCancellationRequested)
                     try { onSlow?.Invoke(ping, received); } catch { }
                 if (speed < MainPage.MinUsefulSpeed) return (0, 0, false);   // جواب می‌ده ولی (تقریباً) دانلود نمی‌کنه: کار نمی‌کنه
-                return (ping, speed, await youtubeTask);
+                return (ping, speed, await youtubeTask && await namesTask);
             }
             catch { return (0, 0, false); }
         }
 
         // درخواست اول کل مسیر رو باز می‌کنه (اتصال و رمزنگاری تا سرور)؛ زمانش «پینگ» این تست حساب می‌شه. همزمان googlevideo:
         // سروری که فقط اون رو باز نمی‌کنه هنوز زنده‌ست، ولی ویدیو باهاش پخش نمی‌شه
-        private static async Task<(int ping, bool video)> ProbeAsync(int port, int timeoutSeconds, CancellationToken token, bool firstSuccess)
+        private static async Task<(int ping, bool video)> ProbeAsync(int port, int timeoutSeconds, CancellationToken token, bool firstSuccess, bool preferVideo)
         {
             using var probes = CancellationTokenSource.CreateLinkedTokenSource(token);
             async Task<int> Get204(string url, int seconds)
@@ -297,11 +321,12 @@ namespace Derafsh.Client
                 catch { return 0; }
             }
             var plain = Get204("http://www.gstatic.com/generate_204", timeoutSeconds);
-            var video = Get204(VideoUrl, timeoutSeconds + 2);
-            if (firstSuccess)
+            var video = Get204(VideoUrl, firstSuccess || preferVideo ? timeoutSeconds : timeoutSeconds + 2);
+            if (firstSuccess || preferVideo)
             {
                 var first = await Task.WhenAny(plain, video);
-                if (await first > 0) probes.Cancel();
+                // پاسخ مثبت ویدیو برای شروع دانلود کافی است. پاسخ عادی جای تست ویدیو را نمی‌گیرد.
+                if ((firstSuccess || first == video) && await first > 0) probes.Cancel();
             }
             int ms = await plain, videoMs = await video;
             if (ms == 0) ms = videoMs;

@@ -171,8 +171,9 @@ namespace Derafsh.Client
             DateTime nextVideo = now.AddSeconds(15);
             DateTime lastVideoEnd = now, waitingSince = DateTime.MaxValue;
             DateTime lastActive = now;                   // آخرین باری که برنامه‌های کاربر از اتصال استفاده کردن
-            bool firstVideo = true;
-            int slow = 0, videoFails = 0, slowSamples = 0;
+            bool firstVideo = true, failedTransfer = false;
+            int slow = 0, videoFails = 0;
+            var slowVideo = SlowVideo.None;
             DateTime nextFaster = now, quietUntil = DateTime.MinValue;
             int fruitless = 0;                           // جست‌وجوهای ویدیو که پشت سر هم چیزی پیدا نکردند
             void SearchFailed()
@@ -206,7 +207,8 @@ namespace Derafsh.Client
                     lastVideoEnd = now;
                     waitingSince = DateTime.MaxValue;
                     lastProbe = lastSpeed = now;
-                    slow = videoFails = slowSamples = 0;
+                    slow = videoFails = 0;
+                    slowVideo = SlowVideo.None;
                     if (networkChanged) { nextFaster = now; routeTries = 4; nextRoute = now; }
                     // اینترنت تازه، یا سرور تازه‌ای که دانلودش تأیید شده
                     if (networkChanged || !_switchedToWeak) SearchAgain();
@@ -302,6 +304,7 @@ namespace Derafsh.Client
                     }
                 }
                 long? before = stats ? history[^1].down : null;
+                long trafficStart = Environment.TickCount64;
                 bool Recovered() => network != Volatile.Read(ref _networkGeneration) || link != _currentLink()
                     || token.IsCancellationRequested || TrafficResumed(before);
                 // بیکار (هیچ برنامه‌ای اتصال رو لازم نداره، مثلاً گوشی توی جیب): بعد از ۳ دقیقه فقط هر ۵ دقیقه یه درخواست. هر درخواست رادیوی
@@ -370,13 +373,22 @@ namespace Derafsh.Client
                     firstVideo = false;
                     bool afterChange = networkChanged;
                     networkChanged = false;   // فقط برای اولین بررسی بعد از عوض شدن اینترنت
-                    var (download, youtube, speed) = afterChange && !await AnswersAsync(4, work.Token)
-                        ? (false, false, 0)   // روی اینترنت تازه هیچ جوابی نمی‌دهد؛ منتظر مهلت دانلود نمان
-                        : await CheckVideoAsync(videoFails > 0, work.Token);
+                    // در بررسی دوم ظرفیت، فایل کوچک اشتراک را دوباره ملاک قرار نده.
+                    if (slowVideo == SlowVideo.Small && (now - lastVideoEnd).TotalSeconds > 30) slowVideo = SlowVideo.None;
+                    bool independent = UseIndependentVideoSample(slowVideo, videoFails, failedTransfer);
+                    var (download, youtube, speed, fullSample) = afterChange && !await AnswersAsync(4, work.Token)
+                        ? (false, false, 0, false)
+                        : await CheckVideoAsync(videoFails > 0, work.Token, independent);
+                    // اگر خود نمونهٔ مستقل در دسترس نبود، تأیید قطعی را با مسیر معمول انجام بده.
+                    failedTransfer = !download && !independent;
                     bool ok = download && youtube;
+                    bool recovered = Recovered();
+                    if (!ok || recovered) slowVideo = SlowVideo.None;
+                    if (videoFails == 0 && independent && !download && !recovered)
+                        nextFaster = DateTime.UtcNow.AddMinutes(3);
                     lastVideoEnd = DateTime.UtcNow;
                     waitingSince = DateTime.MaxValue;
-                    if (ok || Recovered())
+                    if (ok || recovered)
                     {
                         videoFails = 0;
                         lastProbe = DateTime.UtcNow;
@@ -384,19 +396,19 @@ namespace Derafsh.Client
                         if (ok) { lost = false; SearchAgain(); }
                         // سالم ولی کند. تست روی گوشی (۲۲ دسامبر ۲۰۲۶، وای‌فای): سروری با ۵۰ تا ۱۲۰ کیلوبایت بر ثانیه همیشه این بررسی را رد
                         // می‌کرد و ویدیوهای اینستاگرام پشت سر هم می‌ایستادند. دو نمونهٔ کند موقع تماشا: دنبال سرور واقعاً سریع‌تر بگرد.
-                        if (ok && stats && !Recovered())
+                        if (ok && stats && !recovered && DateTime.UtcNow >= nextFaster)
                         {
                             // دانلود خود کاربر در همین مدت هم جزو ظرفیت سرور است
-                            double seconds = Math.Max(0.1, VideoMinimum / 1024.0 / Math.Max(1, speed));
+                            double seconds = Math.Max(0.1, (Environment.TickCount64 - trafficStart) / 1000.0);
                             int capacity = speed + (int)((_tunnelBytes!().down - before!.Value) / 1024.0 / seconds);
                             bool watching = LooksLikeVideo(history[^1].down - history[0].down, history[^1].up - history[0].up);
-                            slowSamples = watching && capacity < MainPage.VideoSpeed ? slowSamples + 1 : 0;
-                            if (slowSamples > 0 && DateTime.UtcNow >= nextFaster)
+                            slowVideo = RecordVideoSpeed(slowVideo, watching, capacity, fullSample);
+                            if (slowVideo != SlowVideo.None)
                             {
-                                if (slowSamples < 2) nextVideo = DateTime.UtcNow.AddSeconds(10);
+                                if (slowVideo != SlowVideo.Confirmed) nextVideo = DateTime.UtcNow.AddSeconds(10);
                                 else
                                 {
-                                    slowSamples = 0;
+                                    slowVideo = SlowVideo.None;
                                     // هیچ‌کدام سریع‌تر نبود: شاید خود اینترنت کند است؛ پهنای باند کاربر را با تست پشت سر هم نگیر
                                     nextFaster = DateTime.UtcNow.AddMinutes(await SwitchToFasterAsync(capacity) ? 3 : 8);
                                 }
@@ -453,9 +465,11 @@ namespace Derafsh.Client
         private static async Task<bool> AnswersAsync(int seconds, CancellationToken token)
         {
             long start = Environment.TickCount64;
-            var first = ProbeAsync(seconds, token: token);
-            var second = ProbeAsync(seconds, alternate: true, token: token);
+            using var probes = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var first = ProbeAsync(seconds, token: probes.Token);
+            var second = ProbeAsync(seconds, alternate: true, token: probes.Token);
             bool ok = await await Task.WhenAny(first, second) || (await first || await second);
+            probes.Cancel();
             Timing(ok ? "alive" : "dead", start);
             return ok;
         }
@@ -463,16 +477,39 @@ namespace Derafsh.Client
         private const int VideoMinimum = 400_000;   // بایت: این‌قدر در ۸ ثانیه یعنی سرور ویدیو را رد می‌کند (ولی شاید کند)
         private const int CrawlSpeed = 30;   // KB/s: نصف کمترین سرعت قابل قبول
         internal const int VideoRetrySeconds = 2;
+        internal static int SampleKiBps(long bytes, long elapsedMs) =>
+            (int)(bytes * 1000.0 / 1024 / Math.Max(1, elapsedMs));
+
+        internal enum SlowVideo { None, Small, Full, Confirmed }
+
+        internal static bool UseIndependentVideoSample(SlowVideo previous, int failures, bool failedTransfer) =>
+            failures > 0 ? failedTransfer : previous == SlowVideo.Small;
+
+        // نمونهٔ کوچک برای بررسی زنده بودن کافی است. فقط قطعهٔ کامل می‌تواند کندی را تأیید کند.
+        internal static SlowVideo RecordVideoSpeed(SlowVideo previous, bool watching, int capacity, bool fullSample)
+        {
+            if (!watching || capacity >= MainPage.VideoSpeed) return SlowVideo.None;
+            if (!fullSample) return SlowVideo.Small;
+            return previous == SlowVideo.None ? SlowVideo.Full : SlowVideo.Confirmed;
+        }
+
         // دانلود واقعی، و همزمان googlevideo: سروری که فقط یوتیوب را بسته دانلود را رد می‌کند ولی ویدیوی یوتیوب پخش نمی‌شود.
-        internal static async Task<(bool download, bool youtube, int speed)> CheckVideoAsync(bool confirm, CancellationToken token)
+        internal static async Task<(bool download, bool youtube, int speed, bool fullSample)> CheckVideoAsync(bool confirm, CancellationToken token, bool independent = false)
         {
             long start = Environment.TickCount64;
-            var youtube = YouTubeOkAsync(token);
-            bool download = await DownloadOkAsync(XrayProc.OwnPort, true, token, watchStall: !confirm);
-            // سرعت با احتساب تأخیر شروع، مثل یک قطعهٔ واقعی ویدیو
-            int speed = download ? (int)(VideoMinimum / 1.024 / Math.Max(1, Environment.TickCount64 - start)) : 0;
+            using var check = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var youtube = YouTubeOkAsync(check.Token);
+            // پس از شکست دانلود روی مسیر فعلی، همان مقصد را برای بار دوم تکرار نکن.
+            // تأیید خرابی مهلت کامل دارد: روی گوشی (۲۹ دسامبر ۲۰۲۶، همراه اول) ۴ قطعه از ۱۹ تا بعد از ۶ تا ۸ ثانیه سالم رسیدند.
+            long bytes = independent
+                ? await RetryBurstAsync(XrayProc.OwnPort, VideoMinimum, start, confirm ? 8 : 5, token)
+                : await VerifiedBytesAsync(XrayProc.OwnPort, true, token, watchStall: !confirm);
+            bool download = bytes > 0;
+            if (!download) check.Cancel();
+            // حجم واقعی نمونه با احتساب تأخیر شروع و انتظار برای مقصد اول
+            int speed = SampleKiBps(bytes, Environment.TickCount64 - start);
             Timing(confirm ? "confirm" : "sample", start);
-            return (download, download && await youtube, speed);
+            return (download, download && await youtube, speed, bytes >= VideoMinimum);
         }
 
         private static async Task<bool> YouTubeOkAsync(CancellationToken token)
@@ -605,6 +642,7 @@ namespace Derafsh.Client
                     long search = Environment.TickCount64;
                     var alive = await ServerProbe.TestManyAsync(batch.Select(c => c.Link).ToList(), 6, work.Token,
                                                                 verifyDownload: true, videoDownload: video, firstVerified: urgent,
+                                                                fullSample: reason == ReasonVideo && round == 0,
                                                                 onWeak: (link, ping) => { lock (answered) answered[link] = ping; });
                     Timing("search", search);
                     if (_cts.IsCancellationRequested) return false;
@@ -644,18 +682,22 @@ namespace Derafsh.Client
                             long engineStart = Environment.TickCount64;
                             bool running = await _switchTo(spare);
                             Timing("engine", engineStart);
-                            if (running && (await ProbeAsync(6) || await ProbeAsync(6, alternate: true)))
+                            if (running && !work.IsCancellationRequested)
                             {
-                                // دانلود هم رد کنه: روی گوشی (۱۹ نوامبر ۲۰۲۶، همراه اول) نگهبان پشت سر هم به سرورهایی رفت که به درخواست
-                                // کوچک جواب می‌دادن ولی هر دانلود رو بعد از حدود ۵۰ کیلوبایت متوقف می‌کردن
-                                if (await DownloadOkAsync(XrayProc.OwnPort, false, work.Token))
+                                long verifyStart = Environment.TickCount64;
+                                var (aliveNow, downloaded) = await VerifySwitchAsync(work.Token);
+                                Timing("verify", verifyStart);
+                                if (NetworkGone() || _cts.IsCancellationRequested) break;
+                                if (aliveNow && downloaded)
                                 {
                                     Commit(spare, path, c, slow: false);
                                     return true;
                                 }
-                                if (NetworkGone()) break;   // دانلود لغو شد، رد نشد
-                                if (reason == ReasonDown) weak ??= c;
-                                continue;   // مرده نیست، فقط ضعیف؛ بعداً شاید
+                                if (aliveNow)
+                                {
+                                    if (reason == ReasonDown) weak ??= c;
+                                    continue;
+                                }
                             }
                         }
                         catch { }
@@ -705,17 +747,57 @@ namespace Derafsh.Client
         internal static int SegmentCostMs(int ping, int speed) =>
             ping + (speed > 0 ? 256_000 / speed : 256_000 / MainPage.OkSpeed);
 
+        // بعد از تعویض هر دو شرط لازم‌اند. منتظر پایان درخواست کوچک برای شروع دانلود نمان.
+        internal static async Task<(bool alive, bool downloaded)> VerifySwitchAsync(CancellationToken token)
+        {
+            using var work = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var alive = AnswersAsync(6, work.Token);
+            var download = DownloadOkAsync(XrayProc.OwnPort, false, work.Token, watchStall: true);
+            bool ok = await alive;
+            if (!ok) work.Cancel();
+            bool downloaded = await download;
+            return (ok && !token.IsCancellationRequested, downloaded && !token.IsCancellationRequested);
+        }
+
         private const string FallbackUrl = "https://cdn.jsdelivr.net/gh/Mehinator/Derafsh@main/derafsh_sub.txt";
+        // نمونهٔ مستقل برای تأیید دانلود، با همان حداقل حجم آزمون اصلی.
+        private const string SampleUrl = "https://raw.githubusercontent.com/Mehinator/Derafsh/ea9914dc70c13b43d674e892f6e4307578165600/Derafsh.Client/Resources/Images/opening_relief.png";
+        private static bool ShortBurst(long bytes) => bytes is >= 16_000 and < 96_000;
+
+        private static async Task<long> RetryBurstAsync(int port, int target, long start, int seconds, CancellationToken token)
+        {
+            long remaining = seconds * 1000L - (Environment.TickCount64 - start);
+            if (remaining < 1000 || token.IsCancellationRequested || target > 680_564) return 0;
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+            limit.CancelAfter((int)remaining);
+            long retry = Environment.TickCount64;
+            long got = await DownloadBytesAsync(port, SampleUrl, seconds, limit.Token, target, watchStall: true);
+            bool ok = got >= target && !limit.IsCancellationRequested;
+            Timing(ok ? "alternate_ok" : "alternate_failed", retry);
+            return ok ? got : 0;
+        }
 
         internal static async Task<bool> DownloadOkAsync(int port, bool video, CancellationToken token, bool watchStall = false)
+            => await VerifiedBytesAsync(port, video, token, watchStall) > 0;
+
+        internal static async Task<long> VerifiedBytesAsync(int port, bool video, CancellationToken token, bool watchStall = false, bool fullSample = false)
         {
-            int seconds = video ? 8 : 6, size = video ? 600_000 : 200_000;
+            int seconds = fullSample ? 5 : video ? 8 : 6, size = video ? 600_000 : 200_000;
             int minimum = video ? VideoMinimum : 150_000;
-            long got = await DownloadBytesAsync(port, "https://speed.cloudflare.com/__down?bytes=" + size, seconds, token, minimum, watchStall: watchStall);
-            if (got >= minimum) return !token.IsCancellationRequested;
+            long start = Environment.TickCount64;
+            long got = await DownloadBytesAsync(port, "https://speed.cloudflare.com/__down?bytes=" + size, seconds, token, minimum, watchStall: watchStall, stallMs: fullSample ? 1600 : 3000);
+            if (got >= minimum) return token.IsCancellationRequested ? 0 : got;
+            // فایل اشتراک به تنهایی برای انتخاب سرور تازه برای پخش کافی نیست.
+            if (fullSample) return await RetryBurstAsync(port, minimum, start, seconds, token);
+            if (ShortBurst(got)) return await RetryBurstAsync(port, minimum, start, seconds, token);
             // فایل اشتراک حدود ۱۴۵ کیلوبایت است. فقط دریافت کامل آن را جایگزین تست ناموفق کلادفلر کن.
-            if (token.IsCancellationRequested || got > 0) return false;
-            return await DownloadBytesAsync(port, FallbackUrl, seconds, token, requireComplete: true) >= 96_000;
+            if (token.IsCancellationRequested || got > 0) return 0;
+            long remaining = seconds * 1000L - (Environment.TickCount64 - start);
+            if (remaining < 1000) return 0;
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+            budget.CancelAfter((int)remaining);
+            long fallback = await DownloadBytesAsync(port, FallbackUrl, seconds, budget.Token, requireComplete: true);
+            return fallback >= 96_000 && !budget.IsCancellationRequested ? fallback : 0;
         }
 
         // زاپاس‌های آماده: ۶ تای بعدی صف با هم تست می‌شن؛ سالم‌ها (حداکثر سه‌تا) آماده می‌مونن، مرده‌ها ۱۰ دقیقه کنار می‌رن
@@ -894,6 +976,8 @@ namespace Derafsh.Client
                     }
                     total += n;
                     if (sw.Elapsed.TotalSeconds >= maxSeconds) break;
+                    int remainingMs = (int)Math.Max(1, maxSeconds * 1000L - sw.ElapsedMilliseconds);
+                    cts.CancelAfter(ShortBurst(total) ? Math.Min(3000, remainingMs) : remainingMs);
                 }
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
@@ -903,7 +987,7 @@ namespace Derafsh.Client
         }
 
         private static async Task<long> DownloadBytesAsync(int socksPort, string url, int seconds, CancellationToken token,
-                                                          int target = 600_000, bool requireComplete = false, bool watchStall = false)
+                                                          int target = 600_000, bool requireComplete = false, bool watchStall = false, int stallMs = 3000)
         {
             long total = 0;
             try
@@ -912,19 +996,23 @@ namespace Derafsh.Client
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
                 cts.CancelAfter(TimeSpan.FromSeconds(seconds));
                 long deadline = Environment.TickCount64 + seconds * 1000;
-                using var res = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                if (url == SampleUrl) request.Headers.Range = new(0, target - 1);
+                using var res = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
                 if (!res.IsSuccessStatusCode) return 0;
+                if (url == SampleUrl && (res.Content.Headers.ContentType?.MediaType != "image/png" ||
+                    (res.StatusCode == System.Net.HttpStatusCode.PartialContent && res.Content.Headers.ContentRange?.From != 0))) return 0;
                 await using var stream = await res.Content.ReadAsStreamAsync(cts.Token);
                 var buf = new byte[16384];
                 int n;
                 while (total < target && (n = await stream.ReadAsync(buf, cts.Token)) > 0)
                 {
                     total += n;
-                    // فقط نمونهٔ اول روی مسیر فعلی. تأخیر شروع و بررسی تأییدی مهلت کامل دارند.
+                    // مهلت مکث از اولین بایت شروع می‌شود و از مهلت کل فراتر نمی‌رود.
                     if (!watchStall || total >= target) continue;
                     long remaining = deadline - Environment.TickCount64;
                     if (remaining <= 0) break;
-                    cts.CancelAfter((int)Math.Min(remaining, 3000));
+                    cts.CancelAfter((int)Math.Min(remaining, stallMs));
                 }
                 if (requireComplete && res.Content.Headers.ContentLength is long length && length != total) return 0;
             }

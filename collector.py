@@ -75,6 +75,8 @@ GITHUB_LISTS = [
     ("ermaozi", "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/v2ray.txt", 300),
     ("patterniha", "https://raw.githubusercontent.com/patterniha/Free-Configs/main/configs.txt", 100),
     ("mahdibland", "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge.txt", 300),
+    # از ۳۰ دسامبر ۲۰۲۶. تست روی ایرانسل: از ۲۵۰ سروری که لیست ما نداشت ۲۷ تا جواب داد و ۱۰ تاش بالای ۱۰۰ کیلوبایت بر ثانیه بود
+    ("ZikkO", "https://raw.githubusercontent.com/Z-ikko/ZikkO-Vpn-configs/main/sub/all.txt", 500),
 ]
 
 # هر سرور توی چندتا کانال و لیست پخش شده: {backend_key: {اسم منبع}}. کانفیگی که همه جا گذاشتن، کاربر زیادی داره و

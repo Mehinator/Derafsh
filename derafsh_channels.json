@@ -36,6 +36,12 @@
    "name": "taziyanteam",
    "ok_at_check": 16
   },
+  "v2ray_alpha": {
+   "added": "2026-12-30",
+   "fails": 0,
+   "name": "V2ray_Alpha",
+   "ok_at_check": 82
+  },
   "v2ray_dalghak": {
    "added": "2026-12-21",
    "fails": 0,
@@ -136,6 +142,12 @@
    "name": "meov2ray",
    "ok": 2,
    "tested": 3
+  },
+  "mitivpn": {
+   "at": 1798599227,
+   "name": "mitivpn",
+   "ok": 0,
+   "tested": 0
   },
   "proxy": {
    "at": 1798265633,

@@ -1,5 +1,11 @@
 {
  "accepted": {
+  "configv2rayng": {
+   "added": "2026-12-31",
+   "fails": 0,
+   "name": "ConfigV2rayNG",
+   "ok_at_check": 131
+  },
   "dailycfg": {
    "added": "2026-12-25",
    "fails": 0,
@@ -23,6 +29,12 @@
    "fails": 0,
    "name": "MARAMBASHI",
    "ok_at_check": 74
+  },
+  "outline_vpn": {
+   "added": "2026-12-31",
+   "fails": 0,
+   "name": "Outline_Vpn",
+   "ok_at_check": 101
   },
   "persianvpnhub": {
    "added": "2026-12-08",
@@ -59,6 +71,12 @@
    "fails": 0,
    "name": "v2rayngvpn",
    "ok_at_check": 41
+  },
+  "vpn_click": {
+   "added": "2026-12-31",
+   "fails": 0,
+   "name": "vpn_Click",
+   "ok_at_check": 36
   },
   "vpnine1": {
    "added": "2026-12-26",
@@ -176,6 +194,12 @@
   "v2adikal": {
    "at": 1797776072,
    "name": "v2adikal",
+   "ok": 0,
+   "tested": 0
+  },
+  "v2rayngte": {
+   "at": 1798736898,
+   "name": "v2rayngte",
    "ok": 0,
    "tested": 0
   },

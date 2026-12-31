@@ -65,6 +65,7 @@ namespace Derafsh.Client
             StatusLabel.Text = "";   // اسم سرور تازه همان بالا نوشته می‌شود
             UpdateHome();
             UpdatePool();
+            CheckGeminiSoon();
 #if ANDROID
             if (DerafshVpnService.ExitLookup is { } lookup)
                 _ = ShowAndroidExitAsync(spare.Link, spare.Name, lookup);

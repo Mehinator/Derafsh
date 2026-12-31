@@ -418,6 +418,7 @@ namespace Derafsh.Client
                 $"روی این اینترنت: {tested} تست شد، {working} سالم" + (_discovering ? " (تست در جریان است)" : ""),
                 $"مکان: {(Locations.Selected.Length == 0 ? "خودکار" : Locations.Describe(Locations.Selected))}",
                 $"وضعیت: {(isConnected ? "وصل" + (_currentServer != null ? " به " + _currentServer.City : "") : "وصل نیست")}",
+                $"فقط Gemini: {(RequireGemini ? "روشن" : "خاموش")}{(isConnected && CurrentLink() is { } now && _geminiCache.TryGetValue(now, out var gemini) ? $" · سرور فعلی: {gemini}" : "")}",
                 $"تکه‌تکه کردن TLS: {(SessionConfig.FragmentTls ? "روشن" : "خاموش")}",
                 $"آی‌پی تمیز کلودفلر: {(SessionConfig.CleanIp.Length > 0 ? "دارد" : "ندارد")}",
                 $"سایت‌ها: {DescribeSites()}",
@@ -490,7 +491,8 @@ namespace Derafsh.Client
                 if (!list.Any(x => x.Ping is > 0 and < NoReply && Locations.Matches(x.Config)))
                     foreach (var x in list)
                         if (_slowCache.TryGetValue(x.Config, out var slow)) { x.Ping = slow.ping; x.Speed = SlowSpeed(slow.received); }
-                _onlineGroup = new ServerGroup("", Ordered(list.Where(x => x.IsFavorite || (x.Ping is > 0 and < NoReply && Locations.Matches(x.Config)))));
+                // WARP را خود کاربر روشن کرده: وقتی جواب نمی‌دهد هم ته لیست بماند، نه اینکه غیب شود
+                _onlineGroup = new ServerGroup("", Ordered(list.Where(x => x.IsFavorite || (WarpRoute.IsWarp(x.Config) && Locations.Matches(x.Config)) || (x.Ping is > 0 and < NoReply && Locations.Matches(x.Config)))));
                 ServerGroups.Add(_onlineGroup);
                 UpdateOnlineHeader();
             }
@@ -517,7 +519,8 @@ namespace Derafsh.Client
 
         private void UpdateEmptyState()
         {
-            bool empty = ServerGroups.All(g => g.Count == 0);
+            // ردیف WARP که جواب نداده تنها مانده: برای کاربر لیست هنوز خالی است
+            bool empty = ServerGroups.All(g => g.All(x => _currentList == ListOnline && WarpRoute.IsWarp(x.Config) && x.Ping is not (> 0 and < NoReply)));
             EmptyState.IsVisible = empty;
             ServerListView.IsVisible = !empty;
             (EmptyTitle.Text, EmptyText.Text) = _currentList switch
@@ -993,6 +996,8 @@ namespace Derafsh.Client
             else MiniStateLabel.Text = ConnectedText();
             UpdateHome();
             StatusLabel.Text = "";
+            _geminiMove++;
+            if (isConnected && RequireGemini && !_connecting) _ = MoveToGeminiAsync();
         }
 
         private void ToggleFavorite(Server s)
@@ -1046,6 +1051,55 @@ namespace Derafsh.Client
             Preferences.Default.Set("require_gemini", e.Value);
             UpdateHome();
             UpdatePool();   // وصلیم: صف زاپاس‌های نگهبان با همین گزینه
+            _geminiMove++;
+            if (e.Value && isConnected && !_connecting) _ = MoveToGeminiAsync();
+        }
+
+        // گزینه وسط اتصال روشن شد: سرور فعلی هم باید Gemini را باز کند. تا ۱.۱۹ بتای ۲ فقط زاپاس‌ها عوض می‌شدند و کاربر
+        // روی همان سرور می‌ماند (گزارش ۳۱ دسامبر ۲۰۲۶، فیبر مخابرات). تا جایگزین پیدا نشده، اتصال قطع نمی‌شود.
+        private int _geminiMove;
+
+        // سروری که از «فقط Gemini» رد نشده و حالا وصل است: دستی انتخاب شده، گزینه وسط وصل شدن روشن شده، یا نگهبان بعد از
+        // قطعی روی زاپاس تست‌نشده رفته (۳۱ دسامبر ۲۰۲۶ روی گوشی: Köln 1 با خطای ۴۰۳ گوگل). صفحه که جلو نیست، موقع برگشت.
+        private void CheckGeminiSoon()
+        {
+            string? link = CurrentLink();
+            if (!RequireGemini || link == null || IsGeminiOk(_geminiCache.GetValueOrDefault(link))) return;
+            Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(3), () =>
+            {
+                if (isConnected && !_connecting && RequireGemini && PageInFront && CurrentLink() == link) _ = MoveToGeminiAsync();
+            });
+        }
+
+        private async Task MoveToGeminiAsync()
+        {
+            string? link = CurrentLink();
+            if (link == null) return;
+            int move = _geminiMove;
+            bool Stale() => move != _geminiMove || !isConnected || _connecting || CurrentLink() != link;
+            const string checking = "بررسی Gemini روی همین سرور…";
+            StatusLabel.Text = checking;
+            await TestGemini(link);
+            if (StatusLabel.Text == checking) StatusLabel.Text = "";
+            if (Stale()) return;
+            if (IsGeminiOk(_geminiCache.GetValueOrDefault(link))) { StatusLabel.Text = "Gemini روی همین سرور باز می‌شود."; return; }
+            if (!_autoServer)
+            {
+                StatusLabel.Text = $"{Q(_currentServer?.City)} نمی‌تواند Gemini را باز کند. «برگشت به سرور خودکار» را بزنید.";
+                return;
+            }
+            Server? better = null;
+            for (int i = 0; i < 3 && better == null && !Stale(); i++)   // تست لیست وسط کار از نو شروع شد: دوباره
+            {
+                int gen = _discoverGen;
+                better = await FirstWithGeminiAsync(WorkingServers().Where(s => s.Config != link).ToList());
+                if (gen == _discoverGen) break;
+            }
+            if (Stale()) return;
+            if (better == null) { StatusLabel.Text = "فعلاً سروری پیدا نشد که Gemini را باز کند؛ روی همین سرور می‌مانید."; return; }
+            Disconnect();
+            await Task.Delay(500);
+            if (!isConnected && !_connecting) OnConnectButtonClicked(this, EventArgs.Empty);   // نتیجهٔ تست مانده؛ همان را برمی‌دارد
         }
 
         // متن‌های صفحه‌ی اصلی: «اتصال» کجا وصل می‌شه (یه کشور یا شهر، یا سروری که کاربر دستی زده)
@@ -1525,6 +1579,8 @@ namespace Derafsh.Client
                 UpdatePool();
                 SendReportsSoon();
                 Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(5), () => { if (isConnected) _ = SetUpWarpAsync(); });
+                // سرور دستی، یا گزینه‌ای که وسط وصل شدن روشن شد: این سرور هنوز از «فقط Gemini» رد نشده
+                CheckGeminiSoon();
                 if (_listDownloadFailed) _ = FetchListThroughServerAsync();
                 if (_updateTag == null) _ = CheckForUpdateAsync();   // شاید گیت‌هاب قبل از اتصال جواب نداده بود
 #if WINDOWS
@@ -1602,6 +1658,7 @@ namespace Derafsh.Client
                 if (!isConnected && !_connecting && !_isUpdating) _ = DiscoverAsync(fresh: false);
             }
             SyncVpnState();
+            if (isConnected && (_autoServer || !_geminiCache.ContainsKey(CurrentLink() ?? ""))) CheckGeminiSoon();   // پشت صفحه سرور عوض شده
             if (!_session.IsRunning) return;
             ShowSessionTime();
             _sessionTimer?.Start();

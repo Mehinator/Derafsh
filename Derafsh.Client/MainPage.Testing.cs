@@ -483,6 +483,8 @@ namespace Derafsh.Client
             if (own != null) { cloud.Remove(own); cloud.Insert(0, own); }
             string? warp = WarpRoute.Link is { } w && (allLocations || Locations.Matches(w)) ? w : null;
             if (warp != null) cloud.Insert(own != null ? 1 : 0, warp);
+            // یک بار جواب ندادن WARP معمولاً گذراست؛ با هر تست تازه دوباره امتحان شود (نه وسط وصل شدن، که همین الان نشده)
+            if (warp != null && !_connecting && _pingCache.GetValueOrDefault(warp) == NoReply) _pingCache.Remove(warp);
             if (cloud.Count == 0)
             {
                 // توی مکان انتخابی سروری نیست (یا هنوز لیستی نیست): تست تموم‌شده حساب می‌شه تا «اتصال» منتظر نمونه
@@ -703,7 +705,12 @@ namespace Derafsh.Client
             var (ping, speed, youtube) = results.GetValueOrDefault(warp);
             _pingCache[warp] = ping > 0 ? ping : NoReply;
             NetworkHistory.Record(warp, ping > 0, Math.Max(0, speed));
-            if (ping <= 0) return;
+            foreach (var x in RowsOf(warp)) { x.Ping = _pingCache[warp]; x.Speed = ping > 0 ? speed : -1; }
+            if (ping <= 0)
+            {
+                if (_currentList == ListOnline && !RowsOf(warp).Any()) LoadConfigs();   // تازه روشن شده: ردیفش بیاید، با «کار نمی‌کند»
+                return;
+            }
             _speedCache[warp] = speed;
             if (youtube) NoYouTube.Remove(warp); else NoYouTube.Add(warp);
             if (Locations.Matches(warp)) AddOnlineRow(warp);
@@ -772,8 +779,11 @@ namespace Derafsh.Client
 
         private void AddOnlineRow(string config)
         {
-            if (_onlineGroup == null || !ServerGroups.Contains(_onlineGroup) || _onlineGroup.Any(x => x.Config == config)) return;
-            var s = NewServer(config);
+            if (_onlineGroup == null || !ServerGroups.Contains(_onlineGroup)) return;
+            var s = _onlineGroup.FirstOrDefault(x => x.Config == config);
+            if (s != null && !WarpRoute.IsWarp(config)) return;
+            if (s != null) _onlineGroup.Remove(s);   // ردیف WARP همیشه هست؛ حالا که جواب داد، از ته لیست بیاید سر جایش
+            else s = NewServer(config);
             if (s == null) return;
             // همان اول سر جای خودش: تا آخر تست (چند دقیقه) لیست به ترتیب پیدا شدن می‌ماند و بی‌ترتیب دیده می‌شد
             int at = 0;

@@ -28,6 +28,8 @@ namespace Derafsh.Client
         public static bool IsRunning { get; private set; }
         public static string? LastError { get; private set; }
         public static event Action? StateChanged;
+        public static event Action<int>? StartFinished;   // فقط نتیجه‌ی روشن شدن؛ خبر «قطع شد» تلاش قبلی گاهی دیر می‌رسید و سرور بعدی «روشن نشد» حساب می‌شد
+        public static bool Denied { get; internal set; }   // اندروید یا کاربر اجازه‌ی VPN نداد؛ ایراد از سرور نیست
 
         // لینک کانفیگی که الان وصله (بعد از رفتن به زاپاس عوض می‌شه)
         public static string? CurrentLink { get; private set; }
@@ -50,6 +52,7 @@ namespace Derafsh.Client
         {
             if (intent?.Action == ActionStop)
             {
+                Interlocked.Increment(ref s_start);
                 StopVpn();
                 StopSelf();
                 return StartCommandResult.NotSticky;
@@ -71,12 +74,31 @@ namespace Derafsh.Client
             s_server = intent?.GetStringExtra("name");
             CurrentLink = intent?.GetStringExtra("link");
             s_location = s_trouble = null;
-            Task.Run(() => StartVpn(config));
+            int start = _start = Interlocked.Increment(ref s_start);
+            int request = intent?.GetIntExtra("request", 0) ?? 0;
+            Task.Run(() => StartVpn(config, start, request));
             return StartCommandResult.NotSticky;
         }
 
-        private async Task StartVpn(string configPath)
+        // روشن شدن‌ها یکی‌یکی: شروعی که دیر کرده (گوشی کند) و دیگر آخری نیست، نه وصل می‌ماند، نه موتور شروع بعدی را می‌بندد
+        private static readonly SemaphoreSlim s_startLock = new(1, 1);
+        private static int s_start;
+        private int _start;   // آخرین شروع همین نمونه‌ی سرویس
+        // قطع از تنظیمات اندروید یا بسته شدن سرویس وسط روشن شدن: همان شروع کهنه شود؛ شروع نمونه‌ی تازه‌ی سرویس نه
+        private void ForgetStart() => Interlocked.CompareExchange(ref s_start, _start + 1, _start);
+
+        private async Task StartVpn(string configPath, int start, int request)
         {
+            await s_startLock.WaitAsync();
+            try { if (start == Volatile.Read(ref s_start)) await StartVpnCore(configPath, start); }
+            finally { s_startLock.Release(); }
+            StateChanged?.Invoke();
+            StartFinished?.Invoke(request);
+        }
+
+        private async Task StartVpnCore(string configPath, int start)
+        {
+            void ThrowIfOld() { if (start != Volatile.Read(ref s_start)) throw new System.OperationCanceledException(); }
             try
             {
                 // switching servers: stop the old tunnel quietly, the controller is waiting for the new result
@@ -84,6 +106,7 @@ namespace Derafsh.Client
                 _xray = XrayProc.Start(configPath);
                 if (!await XrayProc.WaitForPortAsync(SocksPort, 6000))
                     throw new Exception("موتور Xray با این کانفیگ روشن نشد.");
+                ThrowIfOld();
 
                 // فقط IPv4: بدون آدرس IPv6، اندروید IPv6 برنامه‌ها رو همون لحظه رد می‌کنه و برنامه‌ها بی‌معطلی از IPv4 می‌رن.
                 // (خیلی از سرورهای رایگان IPv6 ندارن؛ و xray با IP اصلی مسیر رو انتخاب می‌کنه، مثلاً IPهای ایران مستقیم)
@@ -106,7 +129,9 @@ namespace Derafsh.Client
                     foreach (var package in InstalledApps.ToBypass(this))
                         try { builder.AddDisallowedApplication(package); } catch { }
                 }
-                _tun = builder.Establish() ?? throw new Exception("اندروید اجازه‌ی VPN نداد. درفش را باز کنید و به درخواست VPN «OK» بگویید.");
+                _tun = builder.Establish();
+                Denied = _tun == null;
+                if (_tun == null) throw new Exception("اندروید اجازه‌ی VPN نداد. درفش را باز کنید و به درخواست VPN «OK» بگویید.");
 
                 // offload خاموش: hev از ۲.۱۹ پیش‌فرض «jumbo» داره، یعنی بسته‌های TCP تا ۶۴ کیلوبایت رو یکجا (بزرگ‌تر از MTU) توی
                 // تونل می‌نویسه. کرنل اندروید (تست روی ۴.۱۹، گلکسی S20 FE) برای هر کدوم ۱۲۸ کیلوبایت حافظه‌ی پیوسته می‌خواد و وقتی
@@ -119,18 +144,19 @@ namespace Derafsh.Client
                 Hev.Start(this, hevConfig, _tun.Fd);
 
                 IsRunning = true;
+                ThrowIfOld();
                 ConnectionGuard.Log($"وصل شد: {s_server}");
                 LastError = null;
                 ShowForeground();
                 StartGuard();
             }
+            catch (System.OperationCanceledException) { StopVpn(notify: false); }
             catch (Exception ex)
             {
                 LastError = ex.Message;
                 Android.Util.Log.Error("Derafsh", "VPN start failed: " + ex);
                 StopVpn(notify: false);
             }
-            StateChanged?.Invoke();
         }
 
         private void StopVpn(bool notify = true)
@@ -232,12 +258,14 @@ namespace Derafsh.Client
         // کاربر VPN رو از تنظیمات اندروید قطع کرده
         public override void OnRevoke()
         {
+            ForgetStart();
             StopVpn();
             base.OnRevoke();
         }
 
         public override void OnDestroy()
         {
+            ForgetStart();
             StopVpn();
             base.OnDestroy();
         }
@@ -397,6 +425,7 @@ namespace Derafsh.Client
     public static class VpnController
     {
         public static string? LastError { get; private set; }
+        private static int s_request;
 
         public static async Task<bool> StartAsync(string configPath, string serverName, string link)
         {
@@ -414,25 +443,28 @@ namespace Derafsh.Client
                 activity.StartActivityForResult(consent, MainActivity.VpnRequestCode);
                 if (!await MainActivity.VpnPermission.Task)
                 {
+                    DerafshVpnService.Denied = true;
                     LastError = "اجازه‌ی VPN داده نشد. دوباره «اتصال» را بزنید و «OK» را انتخاب کنید.";
                     return false;
                 }
             }
 
+            DerafshVpnService.Denied = false;
             var done = new TaskCompletionSource<bool>();
-            void OnChanged() => done.TrySetResult(DerafshVpnService.IsRunning);
-            DerafshVpnService.StateChanged += OnChanged;
+            int request = ++s_request;   // فقط جواب همین درخواست
+            void OnChanged(int finished) { if (finished == request) done.TrySetResult(DerafshVpnService.IsRunning); }
+            DerafshVpnService.StartFinished += OnChanged;
             try
             {
                 var intent = new Intent(activity, typeof(DerafshVpnService)).SetAction(DerafshVpnService.ActionStart)!
-                    .PutExtra("config", configPath)!.PutExtra("name", serverName)!.PutExtra("link", link);
+                    .PutExtra("config", configPath)!.PutExtra("name", serverName)!.PutExtra("link", link)!.PutExtra("request", request);
                 activity.StartService(intent);
                 var finished = await Task.WhenAny(done.Task, Task.Delay(15000));
                 bool ok = finished == done.Task && done.Task.Result;
                 LastError = ok ? null : DerafshVpnService.LastError ?? "VPN به‌موقع روشن نشد.";
                 return ok;
             }
-            finally { DerafshVpnService.StateChanged -= OnChanged; }
+            finally { DerafshVpnService.StartFinished -= OnChanged; }
         }
 
         public static void Stop()

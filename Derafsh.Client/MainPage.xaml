@@ -408,6 +408,15 @@
                             </VerticalStackLayout>
                             <Switch Grid.Column="1" Style="{StaticResource RowSwitch}" x:Name="FragmentCheck" Toggled="OnFragmentChanged" SemanticProperties.Description="تکه‌تکه کردن TLS برای عبور از فیلتر" />
                         </Grid>
+                        <BoxView Style="{StaticResource RowDivider}" />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
+                            <VerticalStackLayout Style="{StaticResource RowText}">
+                                <VerticalStackLayout.GestureRecognizers><TapGestureRecognizer Tapped="OnWarpLabelTapped" /></VerticalStackLayout.GestureRecognizers>
+                                <Label Text="سرور WARP" Style="{StaticResource RowTitle}" />
+                                <Label Text="سریع روی همراه اول؛ Gemini را باز نمی‌کند" Style="{StaticResource RowHint}" />
+                            </VerticalStackLayout>
+                            <Switch Grid.Column="1" Style="{StaticResource RowSwitch}" x:Name="WarpCheck" Toggled="OnWarpChanged" SemanticProperties.Description="استفاده از سرور WARP کلودفلر" />
+                        </Grid>
                     </VerticalStackLayout>
                 </Border>
 
@@ -490,7 +499,7 @@
                             <VerticalStackLayout Style="{StaticResource RowText}">
                                 <VerticalStackLayout.GestureRecognizers><TapGestureRecognizer Tapped="OnReportsLabelTapped" /></VerticalStackLayout.GestureRecognizers>
                                 <Label Text="علامت‌گذاری کانفیگ‌های سالم" Style="{StaticResource RowTitle}" />
-                                <Label Text="تا برای هر اینترنت کانفیگ مناسبش پیدا شود؛ فقط اینکه کدام کانفیگ روی کدام اینترنت کار کرد، بدون هیچ اطلاعات شخصی" Style="{StaticResource RowHint}" />
+                                <Label Text="نتیجه و سرعت تست سرورهای آنلاین برای ما فرستاده می‌شود تا برای هر اینترنت سرور مناسب پیدا شود؛ بدون اطلاعات شخصی" Style="{StaticResource RowHint}" />
                             </VerticalStackLayout>
                             <Switch Grid.Column="1" Style="{StaticResource RowSwitch}" x:Name="ReportsCheck" Toggled="OnReportsChanged" SemanticProperties.Description="علامت‌گذاری کانفیگ‌های سالم درفش برای هر اینترنت" />
                         </Grid>
@@ -726,6 +735,25 @@
                 </Grid>
             </Border>
         </Grid>
+    </Grid>
+
+    <!-- Messages and errors in the app's own look (MainPage.Dialog.cs), above every view -->
+    <Grid x:Name="DialogView" SizeChanged="OnDialogSizeChanged" IsVisible="False" BackgroundColor="{StaticResource Scrim}" SafeAreaEdges="None">
+        <Grid.GestureRecognizers>
+            <TapGestureRecognizer Tapped="OnDialogBackTapped" />
+        </Grid.GestureRecognizers>
+        <Border Style="{StaticResource Card}" Padding="20" Margin="24" MaximumWidthRequest="400" VerticalOptions="Center">
+            <VerticalStackLayout Spacing="12">
+                <Label x:Name="DialogTitle" Style="{StaticResource RowTitle}" FontSize="17" LineBreakMode="WordWrap" SemanticProperties.HeadingLevel="Level1" />
+                <ScrollView x:Name="DialogScroll" MaximumHeightRequest="340">
+                    <Label x:Name="DialogText" Style="{StaticResource RowHint}" FontSize="14" LineBreakMode="WordWrap" />
+                </ScrollView>
+                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="8" Margin="0,8,0,0">
+                    <Button x:Name="DialogAccept" Style="{StaticResource PrimaryButton}" Padding="8,0" Clicked="OnDialogAccept" />
+                    <Button x:Name="DialogCancel" Grid.Column="1" Style="{StaticResource SecondaryButton}" HeightRequest="44" Padding="8,0" Clicked="OnDialogCancel" />
+                </Grid>
+            </VerticalStackLayout>
+        </Border>
     </Grid>
 
     <!-- Opening, only the first time after installing: the banner and one line of remembrance, over the page while it loads behind (ShowOpeningOnceAsync). The logo sits

@@ -64,8 +64,14 @@ namespace Derafsh.Client
             // لیست سایت‌های خود کاربر فقط برای اتصال اصلی؛ با لیست، درخواست‌های خود برنامه از پورت جدا (XrayProc.OwnPort)
             var sites = session ? SiteRouting.Rules : null;
             if (session) XrayProc.OwnPortOpen = sites != null;
-            string json = s_service.GenerateXrayConfig(link, port, iranDirect, FragmentTls, cleanIp, sites, openIp,
-                                                      open && (openIp ?? cleanIp ?? clean).Length > 0 ? OpenRoute.DecoyName : null);
+            ConfigService.Warp = () => WarpRoute.Outbound(test: !session);
+            string json;
+            try
+            {
+                json = s_service.GenerateXrayConfig(link, port, iranDirect, FragmentTls, cleanIp, sites, openIp,
+                                                    open && (openIp ?? cleanIp ?? clean).Length > 0 ? OpenRoute.DecoyName : null);
+            }
+            finally { ConfigService.Warp = null; }
 #if ANDROID
             json = await ConfigService.ResolveServerAddressAsync(json);
 #endif
@@ -194,6 +200,14 @@ namespace Derafsh.Client
                                            Dictionary<string, (int ping, int speed, bool youtube)> result, CancellationToken token)
         {
             if (batch.Count == 0 || token.IsCancellationRequested) return;
+            // WARP موتور جدا دارد: اسم سایت‌ها را با DNS خود موتور پیدا می‌کند، که باید از داخل WARP برود
+            bool IsWarp((string link, JsonObject outbound) x) => (string?)x.outbound["protocol"] == "wireguard";
+            // یک کلید هم‌زمان فقط یک اتصال دارد، پس فقط یکی
+            if (batch.Count > 1 && batch.Any(IsWarp))
+            {
+                await Task.WhenAll(RunAsync(batch.Where(IsWarp).Take(1).ToList(), test, result, token), RunAsync(batch.Where(x => !IsWarp(x)).ToList(), test, result, token));
+                return;
+            }
             var ports = new List<int>();
             XrayProc? proc = null;
             string path = Path.Combine(XrayProc.WorkDir, $"probe_{Guid.NewGuid():N}.json");
@@ -226,11 +240,13 @@ namespace Derafsh.Client
                     ["outbounds"] = outs,
                     ["routing"] = new JsonObject { ["rules"] = rules },
                 };
+                if (IsWarp(batch[0])) config["dns"] = new JsonObject { ["servers"] = new JsonArray("1.1.1.1", "tcp://8.8.8.8"), ["queryStrategy"] = "UseIPv4" };
                 await File.WriteAllTextAsync(path, config.ToJsonString(), token);
                 proc = XrayProc.Start(path, isTest: true);
                 started = await XrayProc.WaitForPortAsync(ports[^1], 6000) && await XrayProc.WaitForPortAsync(ports[0], 1000);
                 if (started)
                 {
+                    XrayProc.EngineProblem = null;
                     var answers = await Task.WhenAll(batch.Select((x, i) => test(ports[i], x.link)));
                     lock (result) for (int i = 0; i < batch.Count; i++) result[batch[i].link] = answers[i];
                 }
@@ -244,7 +260,8 @@ namespace Derafsh.Client
                 try { File.Delete(Path.ChangeExtension(path, ".log")); } catch { }
             }
             // xray با این دسته روشن نشد: یکی از کانفیگ‌ها خرابه؛ نصف نصف، تا خرابه تنها بمونه
-            if (!started && batch.Count > 1 && !token.IsCancellationRequested)
+            // (مگر اینکه خود xray اصلاً اجرا نشود؛ آن وقت نصف کردن بی‌فایده است و دلیل به کاربر گفته می‌شود)
+            if (!started && !token.IsCancellationRequested && await XrayProc.EngineRunsAsync() && batch.Count > 1)
             {
                 int half = batch.Count / 2;
                 await RunAsync(batch.Take(half).ToList(), test, result, token);

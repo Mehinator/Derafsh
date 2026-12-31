@@ -11,6 +11,7 @@ void Check(bool ok, string msg)
     Console.WriteLine("OK " + msg);
     passed++;
 }
+if (args.Contains("warp")) { await WarpTests.RunAsync(Check); Console.WriteLine("Passed " + passed); return; }   // only this part, in seconds
 
 await OwnServerTests.RunAsync(Check, File.ReadAllText("Derafsh.Client/Resources/Raw/own_server.js"));
 if (args.Contains("own")) return;   // dotnet run --project tools/GuardTests -- own
@@ -410,6 +411,9 @@ Handler.StallActive = Handler.Block = false;
 ConnectionGuard.VideoSearchRetrySeconds = 30;
 // slow for video: leave only for a server that is really faster now
 Check(ConnectionGuard.LooksLikeVideo(3_000_000, 200_000) && !ConnectionGuard.LooksLikeVideo(600_000, 500_000) && !ConnectionGuard.LooksLikeVideo(3_000_000, 2_500_000), "video is told apart from calls");
+foreach (var (rate, up, starved) in new[] { (0.0, 0.5, true), (1, 0.5, true), (2, 0.5, true), (4, 0.5, true), (5, 0.5, false), (40, 0.5, false), (50, 0.5, false), (2, 0.1, false) })
+    Check(ConnectionGuard.Starved(5_000_000, 200_000, rate, up) == starved, $"after a video, {rate} KB/s down and {up} up: {(starved ? "checked" : "left alone")}");
+Check(!ConnectionGuard.Starved(3_000_000, 2_500_000, 2, 1) && !ConnectionGuard.Starved(300_000, 20_000, 2, 1), "calls and light browsing are not a stalled video");
 ConnectionGuard.WritePool(new[] { new ConnectionGuard.Candidate("fast", "https://fast.invalid", 900) });
 wentTo = null;
 using (var guard = new ConnectionGuard(s => Task.FromResult(true), () => "https://slowvideo.invalid", () => (0L, 0L)))
@@ -429,6 +433,25 @@ Check(stored.Length > 0 && ConnectionGuard.AllEvents.Contains(stored[0]), "event
 Check(ConnectionGuard.RecentEvents.Count is > 0 and <= 20 && ConnectionGuard.RecentEvents.All(e => !e.Contains("· ")), "report events have no timings");
 for (int i = 0; i < 900; i++) ConnectionGuard.Log("filler " + i);
 Check(File.ReadAllLines(eventFile).Length < 800 && ConnectionGuard.RecentEvents[^1].EndsWith("filler 899"), "event file stays small");
+await WarpTests.RunAsync(Check);
+
+// the engine does not start: with a working engine the batch is halved to find the bad config; without one it is not
+foreach (bool runs in new[] { true, false })
+{
+    (XrayProc.Broken, XrayProc.EngineRuns, XrayProc.Starts, XrayProc.EngineProblem) = (true, runs, 0, null);
+    await ServerProbe.MeasureManyAsync(new[] { "vless://a", "vless://b", "vless://c", "vless://d" }, default);
+    Check(XrayProc.Starts == (runs ? 7 : 1) && (XrayProc.EngineProblem == null) == runs, $"engine runs {runs}: {XrayProc.Starts} starts, {XrayProc.EngineProblem}");
+}
+(XrayProc.Broken, XrayProc.EngineRuns) = (false, true);
+// WARP: its own engine, once, whatever the batch looks like
+foreach (var (mix, engines) in new[] { (new[] { "vless://a", "warp://x", "vless://b" }, 2), (new[] { "warp://x", "warp://x" }, 1), (new[] { "warp://x" }, 1) })
+{
+    XrayProc.Starts = 0;
+    var found2 = await ServerProbe.MeasureManyAsync(mix, default);
+    Check(XrayProc.Starts == engines && found2.Count == mix.Distinct().Count(), $"batch {string.Join(' ', mix)}: {XrayProc.Starts} engines, {found2.Count} results");
+}
+await ServerProbe.MeasureManyAsync(new[] { "vless://a" }, default);
+Check(XrayProc.EngineProblem == null, "engine message cleared once it runs");
 Console.WriteLine("Passed " + passed);
 sealed class BurstStream : MemoryStream
 {
@@ -544,10 +567,15 @@ namespace Derafsh.Client
         public static XrayProc Start(string path, bool isTest)
         {
             BatchSize = Reserved;
+            Starts++;
             OnProbe?.Invoke();
             return new();
         }
-        public static Task<bool> WaitForPortAsync(int port, int timeout) => Task.FromResult(true);
+        public static bool Broken, EngineRuns = true;
+        public static int Starts;
+        public static string? EngineProblem;
+        public static Task<bool> WaitForPortAsync(int port, int timeout) => Task.FromResult(!Broken);
+        public static Task<bool> EngineRunsAsync() { if (!EngineRuns) EngineProblem = "missing"; return Task.FromResult(EngineRuns); }
         public void Dispose() { }
     }
     class MainPage
@@ -575,6 +603,7 @@ namespace Derafsh.Client
     }
     class CommunityReports { public static string HintsPath => ""; }
     class SiteRouting { public static object? Rules => null; }
+    class WarpRoute { public static string? Link { get; set; } public static bool IsWarp(string? l) => l != null && l.StartsWith("warp://"); public static System.Text.Json.Nodes.JsonObject Outbound(bool test) => new(); }
     class AppBypass { public static bool IranDirect => false; }
     class OpenRoute { public const string DecoyName = "decoy.example"; public static bool Needed, Found = true; public static Task<string?> IpAsync() => Task.FromResult<string?>(Needed && Found ? "1.1.1.1" : null); }
 }
@@ -584,10 +613,11 @@ namespace Derafsh.Client.Services
     class ConfigService
     {
         public static HashSet<string> CdnDomains = new();
+        public static Func<System.Text.Json.Nodes.JsonObject>? Warp;
         public static string? CleanIp;
         public static List<string> IranIpRanges = new();
         public string GenerateXrayConfig(string link, int port, bool direct, bool fragment, string? ip, object? sites, string? openIp = null, string? decoy = null)
-            => openIp != null ? """{"outbounds":[{"tag":"proxy","dialMode":"x"}]}""" : """{"outbounds":[{"tag":"proxy"}]}""";
+            => link.StartsWith("warp://") ? """{"outbounds":[{"tag":"proxy","protocol":"wireguard"}]}""" : openIp != null ? """{"outbounds":[{"tag":"proxy","dialMode":"x"}]}""" : """{"outbounds":[{"tag":"proxy"}]}""";
         public static System.Text.Json.Nodes.JsonObject FragmentOutbound() => new();
         public Row CreateServerObj(string s, bool x) => new(s, s, s);
         public List<Row> ParseFile(string s, bool x) => new();

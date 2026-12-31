@@ -27,6 +27,7 @@ namespace Derafsh.Client
         private static string s_hintsNetwork = "";
         private static DateTime s_hintsStamp;
 
+        private static int s_optOuts;   // با هر خاموش کردن؛ ارسالِ در جریان بسته‌ی بعدی را نمی‌فرستد، حتی اگر زود دوباره روشن شود
         private static string PendingPath => Path.Combine(FileSystem.AppDataDirectory, "reports_pending.json");
         public static string HintsPath => Path.Combine(FileSystem.AppDataDirectory, "networks.json");
 
@@ -37,7 +38,7 @@ namespace Derafsh.Client
             {
                 Preferences.Default.Set("community_reports", value);
                 if (value) return;
-                lock (s_lock) s_pending = new();
+                lock (s_lock) { s_pending = new(); s_optOuts++; }
                 try { File.Delete(PendingPath); } catch { }
             }
         }
@@ -83,8 +84,10 @@ namespace Derafsh.Client
         {
             if (!Enabled || s_sending || DateTime.UtcNow - s_lastSent < SendEvery) return;
             var batches = new List<(string net, List<KeyValuePair<string, int[]>> rows)>();
+            int optOuts;
             lock (s_lock)
             {
+                optOuts = s_optOuts;
                 foreach (var (net, rows) in Pending)
                     foreach (var chunk in rows.OrderByDescending(r => r.Value[0]).Chunk(MaxPerReport))
                         if (batches.Count < MaxReportsPerSend) batches.Add((net, chunk.ToList()));
@@ -98,6 +101,7 @@ namespace Derafsh.Client
                 using var client = XrayProc.SocksClient(XrayProc.OwnPort, TimeSpan.FromSeconds(20));
                 foreach (var (net, rows) in batches)
                 {
+                    if (!Enabled || optOuts != s_optOuts) break;
                     if (!long.TryParse(net.AsSpan(2), out long asn)) { Forget(net, rows); continue; }
                     string body = JsonSerializer.Serialize(new
                     {

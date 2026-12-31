@@ -428,7 +428,8 @@ namespace Derafsh.Client.WinUI
                         ["dns"] = new JsonArray("1.1.1.1"),
                         ["autoSystemRoutingTable"] = new JsonArray("0.0.0.0/0"),
                         ["autoOutboundsInterface"] = "auto",
-                        ["autoSystemWfpBlockLeak"] = new JsonArray("dns"),
+                        // The TUN routes IPv4 only. Keep local IPv6, block public IPv6 outside it.
+                        ["autoSystemWfpBlockLeak"] = new JsonArray("dns", "[::/0]:allexceptlan"),
                     },
                     // IP ساختگی برمی‌گرده به اسم سایت، پیش از مسیریابی؛ از روی همون اسم (نه محتوای اتصال)، پس بی‌معطلی
                     ["sniffing"] = new JsonObject { ["enabled"] = true, ["destOverride"] = new JsonArray("fakedns"), ["metadataOnly"] = true },

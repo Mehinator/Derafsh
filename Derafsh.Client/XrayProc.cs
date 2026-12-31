@@ -52,6 +52,53 @@ namespace Derafsh.Client
 
         public static bool EngineExists => File.Exists(EnginePath);
 
+        // ویندوز: وقتی آنتی‌ویروس xray.exe را پاک می‌کند یا نمی‌گذارد اجرا شود، همهٔ سرورها «بی‌جواب» دیده می‌شدند
+        // (گزارش ۳۰ دسامبر ۲۰۲۶: ۵۰۰ تست، ۰ سالم) و نه کاربر دلیلش را می‌فهمید نه از گزارش معلوم بود
+        public static string? EngineProblem
+        {
+            get => s_engineProblem;
+            internal set { s_engineProblem = value; EngineState = value == null ? "سالم" : $"اجرا نشد ({value})"; }
+        }
+        private static string? s_engineProblem;
+        public static string EngineState { get; private set; } = "بررسی نشده";   // برای «گزارش مشکل»
+
+#if WINDOWS
+        private static readonly SemaphoreSlim s_engineCheck = new(1);
+        private static long s_engineCheckedAt = -60_000;
+#endif
+        // true: موتور اجرا می‌شود. نتیجه ۳۰ ثانیه نگه داشته می‌شود
+        public static async Task<bool> EngineRunsAsync()
+        {
+#if WINDOWS
+            await s_engineCheck.WaitAsync();
+            try
+            {
+                if (Environment.TickCount64 - s_engineCheckedAt < 30_000) return EngineProblem == null;
+                bool silent = false;
+                string? problem = EngineExists ? null : "missing";
+                if (problem == null)
+                {
+                    try
+                    {
+                        using var p = Process.Start(new ProcessStartInfo { FileName = EnginePath, Arguments = "version", CreateNoWindow = true, UseShellExecute = false })!;
+                        using var limit = new CancellationTokenSource(10_000);
+                        try { await p.WaitForExitAsync(limit.Token); if (p.ExitCode != 0) problem = $"exit {p.ExitCode}"; }
+                        catch (OperationCanceledException) { silent = true; try { p.Kill(); } catch { } }   // سیستم کند است، نه موتور خراب
+                    }
+                    catch (System.ComponentModel.Win32Exception ex) { problem = $"error {ex.NativeErrorCode}"; }
+                }
+                EngineProblem = problem;
+                if (silent) EngineState = "تا ۱۰ ثانیه جواب نداد";
+                s_engineCheckedAt = Environment.TickCount64;
+                return problem == null;
+            }
+            finally { s_engineCheck.Release(); }
+#else
+            await Task.CompletedTask;
+            return true;
+#endif
+        }
+
 #if ANDROID
         // cacert.pem (فهرست گواهی‌های ریشه‌ی موزیلا) از داخل بسته‌ی برنامه یه بار کنار کانفیگ‌ها کپی می‌شه
         private static string? s_caBundle;
@@ -74,6 +121,20 @@ namespace Derafsh.Client
 #endif
 
         public static XrayProc Start(string configPath, bool isTest = false)
+        {
+            int warp = isTest ? 0 : WarpRoute.Prepare(configPath);
+            try
+            {
+                var proc = StartEngine(configPath, isTest);
+                proc._warp = warp;
+                return proc;
+            }
+            catch { if (warp != 0) WarpRoute.Release(warp); throw; }
+        }
+
+        private int _warp;   // اتصال اصلی روی WARP؛ با بسته شدنش WarpRoute.InUse خاموش می‌شود
+
+        private static XrayProc StartEngine(string configPath, bool isTest)
         {
 #if ANDROID
             var pb = new Java.Lang.ProcessBuilder(EnginePath, "run", "-c", configPath);
@@ -188,6 +249,7 @@ namespace Derafsh.Client
 
         public void Kill()
         {
+            if (_warp != 0) WarpRoute.Release(_warp);
 #if ANDROID
             try { _p.Destroy(); } catch { }
 #else

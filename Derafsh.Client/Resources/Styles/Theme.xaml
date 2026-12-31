@@ -12,6 +12,8 @@
     <!-- a light tint over a row-sized button (hover / press), so the row under it still shows -->
     <Color x:Key="OverlayHover">#14FFFFFF</Color>
     <Color x:Key="OverlayPressed">#22FFFFFF</Color>
+    <!-- Behind a message (DialogView) -->
+    <Color x:Key="Scrim">#B308071A</Color>
     <!-- QR codes stay dark on white so every camera can read them, even in this dark theme -->
     <Color x:Key="QrPaper">#FFFFFF</Color>
 

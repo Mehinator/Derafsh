@@ -151,6 +151,9 @@ namespace Derafsh.Client.Services
         private static bool IsWorker(string? host) =>
             host != null && (host.EndsWith(".workers.dev", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".pages.dev", StringComparison.OrdinalIgnoreCase));
 
+        // خروجی WARP (WarpRoute) که کلید و پورت مبدلش بیرون از لینک است؛ SessionConfig.BuildAsync تنظیمش می‌کند
+        [ThreadStatic] public static Func<JsonObject>? Warp;
+
         private static JsonObject Outbound(string link)
         {
             string protocol = link.Contains("://") ? link[..link.IndexOf("://")] : "";
@@ -161,6 +164,7 @@ namespace Derafsh.Client.Services
                 "ss" => Shadowsocks(link),
                 "trojan" => Trojan(link),
                 "hysteria2" => Hysteria2(link),
+                "warp" when Warp != null => Warp(),
                 _ => throw new FormatException($"Unsupported protocol: {protocol}"),
             };
         }
@@ -201,6 +205,11 @@ namespace Derafsh.Client.Services
                 dial["dialMode"] = "Decoy222.auto." + decoy;
             }
 
+#if ANDROID
+            const bool routeEngineDns = true;
+#else
+            bool routeEngineDns = (string?)outbound["protocol"] == "wireguard";
+#endif
             var config = new JsonObject
             {
                 ["log"] = new JsonObject { ["loglevel"] = "warning" },
@@ -212,7 +221,7 @@ namespace Derafsh.Client.Services
                     ["settings"] = new JsonObject { ["auth"] = "noauth", ["udp"] = true },
                     ["sniffing"] = Sniffing(),
                 }),
-                ["dns"] = Dns(),
+                ["dns"] = Dns(routeEngineDns),
                 ["outbounds"] = new JsonArray(outbound,
                     DirectOutbound(),
                     new JsonObject { ["protocol"] = "blackhole", ["tag"] = "block" },
@@ -226,16 +235,19 @@ namespace Derafsh.Client.Services
                     ["rules"] = Rules(iranDirect, sites),
                 },
             };
-#if ANDROID
-            // پرسش‌های خود xray از VPN، قبل از قانون «UDP پورت ۵۳ به dns-out»؛ وگرنه به خودش برمی‌گشتن
-            config["routing"]!["rules"]!.AsArray().Insert(0, new JsonObject { ["type"] = "field", ["inboundTag"] = Strings(new[] { EngineDnsTag }), ["outboundTag"] = "proxy" });
-#endif
+            // Route the engine's own DNS before intercepting application UDP/53.
+            if (routeEngineDns)
+                config["routing"]!["rules"]!.AsArray().Insert(0, new JsonObject { ["type"] = "field", ["inboundTag"] = Strings(new[] { EngineDnsTag }), ["outboundTag"] = "proxy" });
             if (useFragment) config["outbounds"]!.AsArray().Add(FragmentOutbound());
             if (OwnDnsServers is { Length: > 0 } own)
             {
                 // حالت تونل ویندوز: اسم سرور و سایت‌های مستقیم با DNS خود xray (مستقیم، نه از VPN) پیدا می‌شن
-                config["dns"] = new JsonObject { ["tag"] = "dns-own", ["servers"] = Strings(own), ["queryStrategy"] = "UseIPv4" };
-                config["routing"]!["rules"]!.AsArray().Insert(0, new JsonObject { ["type"] = "field", ["inboundTag"] = Strings(new[] { "dns-own" }), ["outboundTag"] = "direct" });
+                // WireGuard اسم سایت‌ها را خودش با همین DNS پیدا می‌کند؛ DNS اپراتور جواب فیلتر می‌دهد، پس از داخل اتصال می‌ماند
+                if ((string?)outbound["protocol"] != "wireguard")
+                {
+                    config["dns"] = new JsonObject { ["tag"] = "dns-own", ["servers"] = Strings(own), ["queryStrategy"] = "UseIPv4" };
+                    config["routing"]!["rules"]!.AsArray().Insert(0, new JsonObject { ["type"] = "field", ["inboundTag"] = Strings(new[] { "dns-own" }), ["outboundTag"] = "direct" });
+                }
                 foreach (var o in config["outbounds"]!.AsArray().OfType<JsonObject>())
                 {
                     string protocol = (string?)o["protocol"] ?? "";
@@ -245,7 +257,7 @@ namespace Derafsh.Client.Services
                         settings["domainStrategy"] = "UseIPv4";
                         o["settings"] = settings;
                     }
-                    else if (protocol is not ("blackhole" or "dns"))
+                    else if (protocol is not ("blackhole" or "dns" or "wireguard"))
                     {
                         var stream = o["streamSettings"] as JsonObject ?? new JsonObject();
                         var sockopt = stream["sockopt"] as JsonObject ?? new JsonObject();
@@ -339,17 +351,14 @@ namespace Derafsh.Client.Services
         // می‌موند (تست روی گوشی، همراه اول، ۲۲ دسامبر ۲۰۲۶، روی همه‌ی سرورها؛ xray 26.12.8 هم همین‌طور). حالا هر پرسش اتصال خودش
         // رو داره و UDP و TCP با هم می‌رن، هرکدوم زودتر رسید: سرورهایی که UDP رو رد نمی‌کنن هم معطل نمی‌شن.
         private const string EngineDnsTag = "engine-dns";
-        private static JsonObject Dns()
+        private static JsonObject Dns(bool routeEngineDns)
         {
-#if ANDROID
+            if (!routeEngineDns) return new JsonObject { ["servers"] = new JsonArray("8.8.8.8", "1.1.1.1") };
             return new JsonObject
             {
                 ["tag"] = EngineDnsTag, ["servers"] = new JsonArray("1.1.1.1", "tcp://8.8.8.8"),
                 ["queryStrategy"] = "UseIPv4", ["enableParallelQuery"] = true,
             };
-#else
-            return new JsonObject { ["servers"] = new JsonArray("8.8.8.8", "1.1.1.1") };
-#endif
         }
 
         // سایت‌های خود کاربر: OnlyListed = «فقط این‌ها با VPN، بقیه مستقیم»؛ وگرنه «همه با VPN جز این‌ها». هر سایت اسم دامنه
@@ -406,7 +415,7 @@ namespace Derafsh.Client.Services
             foreach (var outboundNode in root["outbounds"]!.AsArray())
             {
                 var outbound = outboundNode!.AsObject();
-                if ((string?)outbound["protocol"] == "freedom") continue;
+                if ((string?)outbound["protocol"] is "freedom" or "wireguard") continue;   // wireguard: مبدل روی خود گوشی
                 var settings = outbound["settings"]?.AsObject();
                 if (settings == null) continue;
                 // شکل تخت (همه‌ی پروتکل‌ها): address خود settings

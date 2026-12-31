@@ -12,7 +12,7 @@
 		</intent>
 	</queries>
 	<!-- extractNativeLibs: libxray.so has to be on disk to be executed -->
-	<application android:allowBackup="true" android:icon="@mipmap/appicon" android:roundIcon="@mipmap/appicon_round" android:supportsRtl="true" android:extractNativeLibs="true" android:label="Derafsh">
+	<application android:allowBackup="true" android:fullBackupContent="@xml/derafsh_backup" android:dataExtractionRules="@xml/derafsh_extraction" android:icon="@mipmap/appicon" android:roundIcon="@mipmap/appicon_round" android:supportsRtl="true" android:extractNativeLibs="true" android:label="Derafsh">
 		<!-- The VPN. A foreground service with a notification (speed, city, disconnect), so Android doesn't close it.
 		     specialUse/vpn is the type VPN apps use (a VpnService that isn't the always-on VPN has no type of its own). -->
 		<service android:name="com.derafsh.client.DerafshVpnService" android:exported="false"

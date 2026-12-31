@@ -21,6 +21,7 @@ namespace Derafsh.Client
             SemanticProperties.SetDescription(IranDirectCheck, "سایت‌های ایرانی بدون VPN");
 #endif
             FragmentCheck.IsToggled = SessionConfig.FragmentTls;
+            WarpCheck.IsToggled = WarpRoute.Enabled;
             ReportsCheck.IsToggled = CommunityReports.Enabled;
             BetaCheck.IsToggled = BetaUpdates;
             CleanIpEntry.Text = SessionConfig.CleanIp;
@@ -36,6 +37,7 @@ namespace Derafsh.Client
 
         private void OnIranDirectLabelTapped(object sender, TappedEventArgs e) => IranDirectCheck.IsToggled = !IranDirectCheck.IsToggled;
         private void OnFragmentLabelTapped(object sender, TappedEventArgs e) => FragmentCheck.IsToggled = !FragmentCheck.IsToggled;
+        private void OnWarpLabelTapped(object sender, TappedEventArgs e) => WarpCheck.IsToggled = !WarpCheck.IsToggled;
         private void OnBetaLabelTapped(object sender, TappedEventArgs e) => BetaCheck.IsToggled = !BetaCheck.IsToggled;
         private void OnReportsLabelTapped(object sender, TappedEventArgs e) => ReportsCheck.IsToggled = !ReportsCheck.IsToggled;
 
@@ -122,6 +124,24 @@ namespace Derafsh.Client
             if (!_optionsReady) return;
             SessionConfig.FragmentTls = e.Value;
             _ = ApplyRoutingChangeAsync();
+        }
+
+        // خاموش: همین اتصال تا قطع یا تعویض می‌ماند، ولی دیگر انتخاب نمی‌شود
+        private async void OnWarpChanged(object sender, ToggledEventArgs e)
+        {
+            if (!_optionsReady) return;
+            // اولین بار از خود تنظیمات: همان توضیح و تأیید؛ تا قبلش هیچ درخواستی به کلودفلر نمی‌رود
+            if (e.Value && !WarpRoute.HasKey && !_warpAccepted && !await AskWarpAsync()) { WarpCheck.IsToggled = false; return; }
+            if (WarpCheck.IsToggled != e.Value) return;
+            string? before = WarpRoute.Link;
+            WarpRoute.Enabled = e.Value;
+            if (!e.Value)
+            {
+                if (before != null) ForgetWarpResults(before);
+                if (isConnected && WarpRoute.InUse) StatusLabel.Text = "WARP خاموش شد؛ همین اتصال تا وقتی قطعش کنید می‌ماند.";
+            }
+            else if (WarpRoute.Link != null) _ = TestWarpAsync();
+            else _ = SetUpWarpAsync();
         }
 
         private void OnIranDirectChanged(object sender, ToggledEventArgs e)

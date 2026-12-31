@@ -48,7 +48,6 @@ namespace Derafsh.Client
         private XrayProc? xrayProcess;
         private bool isConnected = false;
         // فقط وقتی خود درفش پروکسی ویندوز رو روشن کرده، موقع بستن برنامه خاموشش می‌کنیم
-        private static bool s_proxyEnabled;
         private Server? _currentServer;
         private bool _isUpdating, _isTestingAll;
 
@@ -84,6 +83,7 @@ namespace Derafsh.Client
             HomeControls.SizeChanged += (_, _) => LayoutHome();
 #if WINDOWS
             RestoreProxy();   // اگه دفعه‌ی قبل برنامه وسط اتصال بسته شده، پروکسی قبلی کاربر برمی‌گرده
+            DropDeadProxy();
 #endif
 #if ANDROID
             // اندروید: VPN بعد از بستن صفحه هم روشن می‌مونه؛ با باز شدن دوباره وضعیتش رو نشون بده
@@ -357,6 +357,7 @@ namespace Derafsh.Client
         // دکمه‌ی برگشت اندروید: به صفحه‌ی قبلی، نه بیرون از برنامه
         protected override bool OnBackButtonPressed()
         {
+            if (DialogView.IsVisible) { _dialogAnswer?.TrySetResult(false); return true; }
             if (AppsView.IsVisible) { CloseApps(); return true; }
             if (OwnView.IsVisible) { ShowView(SettingsView); return true; }
             if (_selecting) { SetSelecting(false); return true; }
@@ -387,11 +388,16 @@ namespace Derafsh.Client
         // می‌اومد نه حالت گزارش روشن می‌شد («نمیاد، چی بفرستم؟»). IP و لینک کانفیگ‌ها توش نیست.
         private async void OnReportProblemClicked(object sender, EventArgs e)
         {
-            try { await Clipboard.Default.SetTextAsync(ReportText(20)); } catch { }
-            if (await DisplayAlertAsync("گزارش مشکل",
-                    "اطلاعات برنامه کپی شد. در ربات «Start» را بزنید، متن کپی‌شده را بچسبانید و مشکل را زیرش بنویسید. اگر تلگرام باز نشد، اول وصل شوید.",
-                    "باز کردن ربات", "لغو"))
-                await OpenLinkAsync(BotUrl + "?start=report");
+            if (!await DisplayAlertAsync("گزارش مشکل",
+                    "نسخه، نوع اینترنت و رویدادهای اتصال کپی می‌شود؛ بدون IP و لینک کانفیگ‌ها. در ربات «Start» را بزنید، متن را بچسبانید و مشکل را زیرش بنویسید.\n\nاگر تلگرام باز نشد، اول وصل شوید.",
+                    "کپی و باز کردن ربات", "لغو")) return;
+            try { await Clipboard.Default.SetTextAsync(ReportText(20)); }
+            catch
+            {
+                await DisplayAlertAsync("کپی نشد", "گزارش کپی نشد. دوباره امتحان کنید.", "باشه");
+                return;
+            }
+            await OpenLinkAsync(BotUrl + "?start=report");
         }
 
         // خط اول رو ربات می‌شناسه (bot/worker.js، APP_INFO)؛ عوضش نکنید
@@ -415,11 +421,13 @@ namespace Derafsh.Client
                 $"تکه‌تکه کردن TLS: {(SessionConfig.FragmentTls ? "روشن" : "خاموش")}",
                 $"آی‌پی تمیز کلودفلر: {(SessionConfig.CleanIp.Length > 0 ? "دارد" : "ندارد")}",
                 $"سایت‌ها: {DescribeSites()}",
+                $"WARP: {WarpRoute.Describe()}",
 #if WINDOWS
                 $"حالت تونل: {WinUI.Tunnel.Describe()}",
+                $"موتور: {XrayProc.EngineState}{(WinUI.Tunnel.OtherVpn() is { } vpn ? $" · VPN دیگر روشن است: {vpn}" : "")}",
 #endif
             }.Concat(events.Count > 0
-                ? new[] { "— رویدادهای اخیر اتصال —" }.Concat(events)
+                ? new[] { "— رویدادهای اخیر اتصال —" }.Concat(events.Select(DebugLog.Clean))
                 : Array.Empty<string>())
              .Concat(new[] { "— مشکل را این پایین بنویسید —", "" }));
         }
@@ -476,6 +484,7 @@ namespace Derafsh.Client
             {
                 // فقط کانفیگ‌هایی که روی همین اینترنت جواب دادن (تست خودکار)، توی مکان انتخابی، به‌علاوه‌ی ستاره‌دارها
                 var list = _configService.ParseFile(CloudPath, false).DistinctBy(x => x.Config).ToList();
+                if (WarpRoute.Link is { } warp && _configService.CreateServerObj(warp, false) is { } warpRow) list.Insert(0, warpRow);
                 Decorate(list, _cloudSources, favs);
                 // هیچ سرور سالمی نیست: کندها هم دیده شوند. صفحه «هیچ سروری جواب نداد» می‌گفت، در حالی که «اتصال» به آن‌ها وصل می‌شد
                 if (!list.Any(x => x.Ping is > 0 and < NoReply && Locations.Matches(x.Config)))
@@ -864,7 +873,7 @@ namespace Derafsh.Client
         // اشتراک همه‌ی سرورهایی که الان جواب می‌دن، یکجا (هر لینک در یک خط)
         private async void OnShareWorkingClicked(object sender, EventArgs e)
         {
-            var working = WorkingServers(anyLocation: true).Select(s => s.Config).Distinct().ToList();
+            var working = WorkingServers(anyLocation: true).Select(s => s.Config).Where(c => !WarpRoute.IsWarp(c)).Distinct().ToList();
             if (!working.Any())
             {
                 await DisplayAlertAsync("هنوز سرور سالمی نیست", "فقط سرورهایی اشتراک گذاشته می‌شوند که در تست جواب داده‌اند. صبر کنید تست تمام شود، یا دکمه‌ی تازه کردن را بزنید.", "باشه");
@@ -891,6 +900,7 @@ namespace Derafsh.Client
             string move = MovesFromHere ? "انتقال به لیست دیگر" : "افزودن به لیست من";
             string star = s.IsFavorite ? "برداشتن ستاره" : "ستاره (همیشه اول لیست)";
             var buttons = new List<string> { Connect, Test, Gemini, ShareIt, star, move };
+            if (WarpRoute.IsWarp(s.Config)) { buttons.Remove(ShareIt); buttons.Remove(move); }   // کلیدش مال همین دستگاه است
             string? choice = await DisplayActionSheetAsync(s.City, "لغو", s.IsRemovable ? Delete : null, buttons.ToArray());
             switch (choice)
             {
@@ -1125,7 +1135,7 @@ namespace Derafsh.Client
                     mini = stateText;
                     break;
                 case ConnState.Connecting:
-                    text = "در حال اتصال…"; stateText = "در حال اتصال…";
+                    text = "لغو"; stateText = "در حال اتصال…";
                     detail ??= _currentServer?.City ?? "";
                     mini = $"در حال اتصال به {Q(_currentServer?.City)}…";
                     break;
@@ -1147,12 +1157,10 @@ namespace Derafsh.Client
             ShowSession(on);
             // دایره: بنفش (اتصال)، طلایی (در حال کار؛ وسط پیدا کردن سرور «لغو»)، سبز (وصل). اسمش برای صفحه‌خوان همون کاریه که می‌کنه
             ConnCircle.BackgroundColor = Res<Color>(on ? "Success" : busy ? "Accent" : "Iris");
-            ConnCircle.Opacity = state == ConnState.Connecting ? 0.75 : 1;
-            ConnBusyLabel.IsVisible = state == ConnState.Finding;
+            ConnBusyLabel.IsVisible = busy;
             ConnStateLabel.TextColor = Res<Color>(on ? "Success" : busy ? "Accent" : "TextPrimary");
             SemanticProperties.SetDescription(ConnectButton, text);
             ToolTipProperties.SetText(ConnectButton, text);
-            ConnectButton.IsEnabled = state != ConnState.Connecting;
             ConnRing.Stroke = new SolidColorBrush(Res<Color>(on ? "Success" : busy ? "Warning" : "Hairline"));
             ConnStateLabel.Text = stateText;
             ConnDetailLabel.IsVisible = !string.IsNullOrWhiteSpace(detail);
@@ -1171,7 +1179,6 @@ namespace Derafsh.Client
             MiniStateLabel.Text = mini;
             MiniConnectButton.Style = Res<Style>(on ? "SecondaryButton" : "PrimaryButton");
             MiniConnectButton.Text = text;
-            MiniConnectButton.IsEnabled = state != ConnState.Connecting;
         }
 
         private string DisconnectedDetail()
@@ -1184,28 +1191,59 @@ namespace Derafsh.Client
 
         private async void OnConnectButtonClicked(object sender, EventArgs e)
         {
-            if (_connecting) { _cancelFind = true; return; }   // وسط «پیدا کردن سرور» دکمه «لغو» است
+            if (_connecting) { _cancelFind = true; _cancelSignal.TrySetResult(); return; }   // وسط پیدا کردن سرور و وصل شدن، دکمه «لغو» است
             if (isConnected) { Disconnect(); return; }
 #if WINDOWS
             if (await RestartForTunnelAsync()) return;   // حالت تونل: اول درفش با دسترسی مدیر دوباره باز می‌شه
 #endif
             _connecting = true; _cancelFind = false;
+            _cancelSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
             try
             {
                 // اینترنت همین الان عوض شده: اول بفهمه کدوم اینترنته، وگرنه سراغ سرورهای اینترنت قبلی می‌رفت
                 if (_networkCheck is { IsCompleted: false } check)
                 {
                     SetConnState(ConnState.Finding, "اینترنت عوض شده؛ در حال شناختن اینترنت تازه…");
-                    await check;
+                    await Task.WhenAny(check, _cancelSignal.Task);
                 }
+                if (_cancelFind) return;
+                // WARP را خودش انتخاب کرده و بعد از تنظیمات خاموشش کرده بود
+                if (_currentServer != null && WarpRoute.IsWarp(_currentServer.Config) && WarpRoute.Link == null) { _autoServer = true; _currentServer = null; }
                 if (!_autoServer && _currentServer != null) { await ConnectToAsync(_currentServer, quiet: false); return; }
 
-                // خودکار: اگه سرور انتخاب‌شده بعد از وصل شدن جواب نداد، سرور بعدی (تا سه تا)
-                for (int attempt = 1; attempt <= 3 && !_cancelFind; attempt++)
+                // خودکار: اگه سرور انتخاب‌شده بعد از وصل شدن جواب نداد، سرور بعدی. قبلاً بعد از سه تا می‌گفت «وصل نشد، دوباره
+                // بزنید»: نتیجه‌های مانده از تست قبلی کهنه بودن و بار دوم وصل می‌شد. حالا خودش همه رو از نو تست می‌کنه و ادامه می‌ده
+                _failedNow.Clear();
+                _deviceFails = 0;
+                _videoSkipped.Clear();
+                _deadNow.Clear();
+                var sw = Stopwatch.StartNew();
+                for (int attempt = 1; !_cancelFind; attempt++)
                 {
-                    var target = await PickBestServerAsync(waited: attempt > 1);
-                    if (target == null) return;
-                    if (await ConnectToAsync(target, quiet: attempt < 3)) return;
+                    bool last = attempt >= 6 || (attempt > 3 && sw.Elapsed > TimeSpan.FromSeconds(75));
+                    var target = await PickBestServerAsync(waited: attempt is 2 or 3);
+                    if (_cancelFind || target == null) return;
+                    if (await ConnectToAsync(target, quiet: !last))
+                    {
+                        // یکی وصل شد، پس اینترنت سالم بود و آن‌هایی که نشدند واقعاً خراب‌اند: دفعه‌ی بعد اول صف نباشند
+                        foreach (var (failed, network) in _deadNow)
+                            if (failed != target.Config && network == NetworkHistory.NetworkKey) NetworkHistory.Record(failed, ok: false);
+                        return;
+                    }
+                    if (last || _cancelFind) return;
+                    // ایراد از خود دستگاه (DeviceException) شکست سرور نیست
+                    if (_pingCache.GetValueOrDefault(target.Config) == NoReply) _failedNow[target.Config] = _failedNow.GetValueOrDefault(target.Config) + 1;
+                    if (attempt == 3)
+                    {
+                        SetConnState(ConnState.Finding);
+                        if (!await ConnectionGuard.InternetUpAsync())
+                        {
+                            if (!_cancelFind) await DisplayAlertAsync("اینترنت قطع است", "درفش به اینترنت شما نرسید. اینترنت را بررسی کنید و دوباره «اتصال» را بزنید.", "باشه");
+                            return;
+                        }
+                        if (_cancelFind) return;
+                        _ = DiscoverAsync(fresh: true);
+                    }
                     StatusLabel.Text = $"{Q(target.City)} جواب نداد؛ سرور بعدی امتحان می‌شود…";
                 }
             }
@@ -1216,6 +1254,30 @@ namespace Derafsh.Client
             }
         }
 
+        // «لغو» وسط وصل شدن: همان لحظه، نه بعد از تمام شدن مهلت همین سرور
+        private TaskCompletionSource _cancelSignal = new();
+        private async Task<T> OrCancel<T>(Task<T> step)
+        {
+            await Task.WhenAny(step, _cancelSignal.Task);
+            if (_cancelSignal.Task.IsCompleted) throw new System.OperationCanceledException();
+            return await step;
+        }
+
+        // همین بار «اتصال»: سرورهایی که بعد از وصل شدن جواب ندادن؛ دو بار که شد، دیگه انتخاب نمی‌شن
+        private readonly Dictionary<string, int> _failedNow = new();
+        private bool GaveUpOn(string link) => _failedNow.GetValueOrDefault(link) >= 2;
+
+        // ایراد از خود دستگاهه، نه سرور: سرور «جواب نداد» حساب نمی‌شه. بار دوم همون ایراد: پیغام درست، نه شش تلاش با سرورهای دیگه
+        private int _deviceFails;
+
+        // وصل شد و دانلود داد، ولی یوتیوب از داخلش باز نشد و سرور دیگری هست (حداکثر دو بار در هر «اتصال»)
+        private readonly HashSet<string> _videoSkipped = new();
+        // موتور روشن شد ولی خود سرور داده‌ای رد نکرد (نه ایراد موتور یا گوشی)؛ روی کدام اینترنت
+        private readonly Dictionary<string, string> _deadNow = new();
+        private sealed class DeadServerException(string message) : Exception(message);
+        private sealed class NoVideoException() : Exception("یوتیوب از داخل این سرور باز نشد.");
+        private sealed class DeviceException(string message) : Exception(message);
+
         // سریع‌ترین سرور سالم (و اگه گزینه‌ی جمینی روشنه، سریع‌ترینی که جمینی رو باز می‌کنه).
         // اگه هنوز چیزی پیدا نشده، صبر می‌کنه تا تست خودکار اولین سرورهای سالم رو پیدا کنه.
         private async Task<Server?> PickBestServerAsync(bool waited)
@@ -1225,7 +1287,7 @@ namespace Derafsh.Client
             bool retested = false;
             while (!_cancelFind)
             {
-                var working = WorkingServers();
+                var working = WorkingServers().Where(s => !GaveUpOn(s.Config)).OrderBy(s => _videoSkipped.Contains(s.Config)).ToList();
                 // روی اینترنت‌هایی مثل همراه اول بیشتر سرورها خیلی کندن (حدود ۵ کیلوبایت بر ثانیه، ویدیو می‌ایسته)؛ تا وقتی
                 // تست ادامه داره، تا ۴۰ ثانیه صبر برای یه سرور سریع، وگرنه همون کندها
                 int bucket = working.Any() ? SpeedBucket(_speedCache.GetValueOrDefault(working[0].Config, -1)) : 3;
@@ -1247,7 +1309,12 @@ namespace Derafsh.Client
                 if (working.Any())
                 {
                     if (!RequireGemini) return working.First();
+                    int gen = _discoverGen;
+                    string location = Locations.Selected;
                     var withGemini = await FirstWithGeminiAsync(working);
+                    if (_cancelFind) break;   // لغو: نه پیغام «پیدا نشد»
+                    // وسط کار مکان، اینترنت یا خود گزینه عوض شد: از نو
+                    if (gen != _discoverGen || location != Locations.Selected || !RequireGemini) continue;
                     if (withGemini != null) return withGemini;
                 }
                 bool searching = _discovering || _isUpdating;
@@ -1295,7 +1362,7 @@ namespace Derafsh.Client
 
         private Server? BestSlowServer()
         {
-            string? link = _slowCache.Where(x => Locations.Matches(x.Key)).OrderByDescending(x => x.Value.received).ThenBy(x => x.Value.ping)
+            string? link = _slowCache.Where(x => Locations.Matches(x.Key) && !GaveUpOn(x.Key)).OrderByDescending(x => x.Value.received).ThenBy(x => x.Value.ping)
                                      .Select(x => x.Key).FirstOrDefault();
             return link == null ? null : AllServers.FirstOrDefault(x => x.Config == link) ?? NewServer(link);
         }
@@ -1311,10 +1378,12 @@ namespace Derafsh.Client
             return configs.Distinct()
                 .Where(c => _pingCache.TryGetValue(c, out var p) && p is > 0 and < NoReply)
                 .Where(c => anyLocation || Locations.Matches(c))
+                .Where(c => !WarpRoute.IsWarp(c) || WarpRoute.Link != null)
                 .OrderBy(c => NoYouTube.Contains(c))   // یوتیوب رو باز نمی‌کنه: ویدیو پخش نمی‌شه
                 .ThenBy(c => SpeedBucket(_speedCache.GetValueOrDefault(c, -1)))
                 .ThenByDescending(c => NetworkHistory.Score(c) + CommunityReports.Score(c) > 0.5)
                 .ThenBy(c => ConnectionGuard.SegmentCostMs(_pingCache[c], _speedCache.GetValueOrDefault(c, -1)))
+                .ThenBy(WarpRoute.IsWarp)   // با سرعت برابر، سرورهای دیگر: سایت‌ها WARP را ایران می‌بینند (تحریم‌ها)
                 .ThenBy(c => _pingCache[c])
                 .Select(c => shown.FirstOrDefault(x => x.Config == c) ?? NewServer(c))
                 .OfType<Server>()
@@ -1339,6 +1408,7 @@ namespace Derafsh.Client
         // quiet: اگه نشد پیغام نده (حالت خودکار سرور بعدی رو امتحان می‌کنه)
         private async Task<bool> ConnectToAsync(Server target, bool quiet)
         {
+            string attemptNetwork = NetworkHistory.NetworkKey;
             _currentServer = target;
             bool slowOnly = _slowCache.ContainsKey(target.Config);   // سرور سالمی نبود؛ BestSlowServer
             SetConnState(ConnState.Connecting);
@@ -1356,35 +1426,67 @@ namespace Derafsh.Client
                 string configPath = Path.Combine(XrayProc.WorkDir, "config.json");
                 await File.WriteAllTextAsync(configPath, await BuildXrayConfigAsync(target.Config, XrayProc.SessionPort));
                 ConnectionGuard.CleanupFiles();
+                if (_cancelSignal.Task.IsCompleted) throw new System.OperationCanceledException();
 
 #if ANDROID
                 // اندروید: سرویس VPN خودش xray و تونل رو بالا میاره (و نگهبان اتصال رو)
-                if (!await VpnController.StartAsync(configPath, target.City, target.Config))
-                    throw new Exception(VpnController.LastError ?? "VPN روشن نشد.");
+                if (!await OrCancel(VpnController.StartAsync(configPath, target.City, target.Config)))
+                {
+                    string error = VpnController.LastError ?? "VPN روشن نشد.";
+                    if (!DerafshVpnService.Denied) throw new Exception(error);
+                    _cancelFind = true; quiet = false;   // اجازه‌ی VPN داده نشد: سرور بعدی فایده نداره
+                    throw new DeviceException(error);
+                }
 #else
                 xrayProcess?.Dispose(); xrayProcess = null;
                 KillXray();
-                if (await XrayProc.PortTakenAsync(XrayProc.SessionPort)) throw new Exception("موتور قبلی درفش یا یک برنامه‌ی دیگر هنوز باز است و پورت اتصال را گرفته. ویندوز را یک بار دوباره راه‌اندازی کنید.");
+                if (await OrCancel(XrayProc.PortTakenAsync(XrayProc.SessionPort)))
+                {
+                    if (++_deviceFails >= 2) { _cancelFind = true; quiet = false; }
+                    throw new DeviceException("موتور قبلی درفش یا یک برنامه‌ی دیگر هنوز باز است و پورت اتصال را گرفته. ویندوز را یک بار دوباره راه‌اندازی کنید.");
+                }
                 xrayProcess = XrayProc.Start(configPath);
-                if (!await XrayProc.WaitForPortAsync(XrayProc.SessionPort, 5000)) throw new Exception("موتور Xray با این کانفیگ روشن نشد.");
+                if (!await OrCancel(XrayProc.WaitForPortAsync(XrayProc.SessionPort, 5000))) throw new Exception("موتور Xray با این کانفیگ روشن نشد.");
 #endif
 
                 // یه درخواست واقعی از داخل همین اتصال؛ سروری که فقط «وصل» می‌شه ولی اینترنت نمی‌ده قبول نیست
-                if (!await ConnectionGuard.ProbeAsync(8) && !await ConnectionGuard.ProbeAsync(8, alternate: true))
-                    throw new Exception("سرور وصل شد ولی اینترنت از داخلش باز نشد.");
+                if (!await OrCancel(ConnectionGuard.ProbeAsync(8)) && !await OrCancel(ConnectionGuard.ProbeAsync(8, alternate: true)))
+                    throw new DeadServerException("سرور وصل شد ولی اینترنت از داخلش باز نشد.");
                 // یه دانلود کوتاه واقعی هم: بعضی سرورها تست رو رد می‌کنن و به درخواست کوچک جواب می‌دن، ولی درست بعد از وصل شدن بعد از
                 // چند کیلوبایت می‌ایستن (مثلاً «London 1» روی همراه اول، ۶ دسامبر ۲۰۲۶: وصل شد و دانلود صفر). سرور خودکار: سرور بعدی؛
                 // سرور انتخابی خود کاربر وصل می‌مونه (خودش خواسته)
                 if (_autoServer)
                 {
-                    var download = await ConnectionGuard.MeasureDownloadAsync(XrayProc.OwnPort, maxSeconds: 6, maxBytes: 600_000);
-                    if (download.speed < MinUsefulSpeed && !(slowOnly && download.received >= SlowBytes)) throw new Exception("سرور وصل شد ولی دانلود از داخلش رد نشد.");
+                    using var check = new CancellationTokenSource();
+                    var youtube = ConnectionGuard.YouTubeOkAsync(check.Token);   // همراه دانلود، نه بعدش
+                    var download = await OrCancel(ConnectionGuard.MeasureDownloadAsync(XrayProc.OwnPort, maxSeconds: 6, maxBytes: 600_000));
+                    if (download.speed < MinUsefulSpeed && !(slowOnly && download.received >= SlowBytes)) throw new DeadServerException("سرور وصل شد ولی دانلود از داخلش رد نشد.");
+                    // «وصل هستید» وقتی یوتیوب باز می‌شود: سروری که فقط به کلودفلر راه داشت قبول می‌شد و تا عوض شدنش ۲۰ ثانیه هیچ چیز باز نمی‌شد
+                    await OrCancel(Task.WhenAny(youtube, Task.Delay(3000)));
+                    bool answered = youtube.IsCompleted, video = answered && await youtube;
+                    check.Cancel();
+                    // جواب نیامده یعنی کند، نه «یوتیوب بسته»؛ فقط جواب قطعی در نتیجه‌ها می‌ماند
+                    if (video) NoYouTube.Remove(target.Config); else if (answered) NoYouTube.Add(target.Config);
+                    // با Gemini نه: سرور دیگری که آن را باز کند شاید نباشد
+                    if (!video && quiet && !slowOnly && !RequireGemini && _videoSkipped.Count < 2
+                        && WorkingServers().Any(s => s.Config != target.Config && !GaveUpOn(s.Config) && !NoYouTube.Contains(s.Config) && !_videoSkipped.Contains(s.Config)))
+                    {
+                        _videoSkipped.Add(target.Config);
+                        throw new NoVideoException();
+                    }
 #if ANDROID
-                    if (download.received >= 400_000) DerafshVpnService.ConfirmStartupDownload(target.Config);
+                    // بدون یوتیوب، نگهبان بررسی اولش را عقب نیندازد
+                    if (video && download.received >= 400_000) DerafshVpnService.ConfirmStartupDownload(target.Config);
 #endif
                 }
 #if WINDOWS
-                EnableProxy();   // پروکسی سیستم فقط وقتی سرور واقعاً جواب داد؛ وگرنه اینترنت کاربر قطع می‌شد
+                if (!EnableProxy())
+                {
+                    _cancelFind = true;
+                    Disconnect();
+                    await DisplayAlertAsync("پراکسی ویندوز فعال نشد", "دسترسی درفش به تنظیمات پراکسی ویندوز را بررسی کنید.", "باشه");
+                    return false;
+                }
 #endif
 
 #if ANDROID
@@ -1395,9 +1497,15 @@ namespace Derafsh.Client
                     return false;
                 }
 #else
-                var (ip, location) = await ConnectionGuard.ExitLocationAsync();
+                // Tunnel verification needs the exit IP. In proxy mode the lookup is only for display.
+                bool verifyTunnel = WinUI.Tunnel.WillRun;
+                (string? ip, string? location) = verifyTunnel
+                    ? await OrCancel(ConnectionGuard.ExitLocationAsync())
+                    : (null, null);
 #endif
 
+                if (_cancelSignal.Task.IsCompleted) throw new System.OperationCanceledException();
+                if (_autoServer && !Locations.Matches(target.Config)) throw new DeviceException("مکان عوض شد؛ دوباره «اتصال» را بزنید.");   // وسط وصل شدن: تلاش بعدی همان مکان تازه
                 isConnected = true;
                 Preferences.Default.Set("connected_name", target.City);
 #if ANDROID
@@ -1405,7 +1513,8 @@ namespace Derafsh.Client
                 SetConnState(ConnState.Connected, Q(target.City));
                 _ = ShowAndroidExitAsync(target.Config, target.City, DerafshVpnService.LookupExitAsync());
 #else
-                SetConnState(ConnState.Connected, ip != null
+                if (!verifyTunnel) SetConnState(ConnState.Connected, Q(target.City));
+                else SetConnState(ConnState.Connected, ip != null
                     ? $"{Q(target.City)}  ·  {location}  ·  IP {ip}"
                     : $"{Q(target.City)}  ·  IP بررسی نشد؛ یک سایت را باز کنید تا مطمئن شوید");
 #endif
@@ -1415,25 +1524,54 @@ namespace Derafsh.Client
                 StartGuard();
                 UpdatePool();
                 SendReportsSoon();
+                Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(5), () => { if (isConnected) _ = SetUpWarpAsync(); });
                 if (_listDownloadFailed) _ = FetchListThroughServerAsync();
                 if (_updateTag == null) _ = CheckForUpdateAsync();   // شاید گیت‌هاب قبل از اتصال جواب نداده بود
 #if WINDOWS
                 _exitIp = ip;
                 if (WinUI.Tunnel.WillRun) _ = StartTunnelAsync();
+                else if (!verifyTunnel && xrayProcess != null) _ = ShowWindowsExitAsync(target, xrayProcess);
 #endif
                 return true;
             }
+            catch (System.OperationCanceledException) when (_cancelSignal.Task.IsCompleted)
+            {
+                Disconnect();
+                StatusLabel.Text = "اتصال لغو شد.";
+                return false;
+            }
             catch (Exception ex)
             {
-                _pingCache[target.Config] = NoReply;   // دفعه‌ی بعد سراغ سرور بعدی بره
-                _slowCache.Remove(target.Config);
-                foreach (var x in RowsOf(target.Config)) x.Ping = NoReply;
+                if (ex is not (DeviceException or NoVideoException))
+                {
+                    _pingCache[target.Config] = NoReply;   // دفعه‌ی بعد سراغ سرور بعدی بره
+                    _slowCache.Remove(target.Config);
+                    foreach (var x in RowsOf(target.Config)) x.Ping = NoReply;
+                }
+                if (ex is DeadServerException && attemptNetwork != "unknown" && attemptNetwork == NetworkHistory.NetworkKey)
+                    _deadNow[target.Config] = attemptNetwork;
+                ConnectionGuard.Log($"وصل نشد: {target.City}: {DebugLog.Clean(ex.Message)}");
                 Disconnect();
-                if (!quiet) await DisplayAlertAsync("وصل نشد", NoServerText($"{ex.Message}\nدوباره «اتصال» را بزنید تا سرور دیگری امتحان شود."), "باشه");
+                if (ex is DeviceException && !quiet) await DisplayAlertAsync("وصل نشد", ex.Message, "باشه");
+                else if (!quiet) await DisplayAlertAsync("وصل نشد", NoServerText($"{ex.Message}\nدوباره «اتصال» را بزنید تا سرور دیگری امتحان شود."), "باشه");
                 return false;
             }
         }
 
+
+#if WINDOWS
+        private async Task ShowWindowsExitAsync(Server target, XrayProc engine)
+        {
+            string? ip = null, location = null;
+            try { (ip, location) = await ConnectionGuard.ExitLocationAsync(); }
+            catch { }   // Optional location data must not tear down a working connection.
+            if (!isConnected || !ReferenceEquals(xrayProcess, engine) || CurrentLink() != target.Config) return;
+            _exitIp = ip;
+            SetConnState(ConnState.Connected, ip != null
+                ? $"{Q(target.City)}  ·  {location}  ·  IP {ip}"
+                : $"{Q(target.City)}  ·  IP بررسی نشد؛ یک سایت را باز کنید تا مطمئن شوید");
+        }
+#endif
 
 #if ANDROID
         private async Task ShowAndroidExitAsync(string link, string name, Task<(string? ip, string? location)> lookup)
@@ -1571,47 +1709,90 @@ namespace Derafsh.Client
         private const string OldDerafshProxy = "socks=127.0.0.1:10809";   // تا ۱.۱۰.۵؛ اگه از اون موقع جا مونده، باز هم مال درفشه
         private static bool IsDerafshProxy(object? value) => value is DerafshProxy or OldDerafshProxy;
 
-        private static void EnableProxy()
+        private static bool EnableProxy()
+        {
+            bool addressWritten = false;
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(InternetSettings, true);
+                if (key == null) return false;
+                var prefs = Preferences.Default;
+                var server = key.GetValue("ProxyServer") as string;
+                // وصل شدن دوباره بدون قطع، یا بازگردانی نیمه‌کاره: تنظیم قبلی کاربر از پیش ذخیره است، رویش نوشته نمی‌شود
+                if (!prefs.Get("prev_proxy_saved", false) || !IsDerafshProxy(server))
+                {
+                    var enable = key.GetValue("ProxyEnable");
+                    // آدرس خود درفش (مانده از نسخه‌های قبلی) «تنظیم قبلی» نیست: برگرداندنش بعد از قطع، اینترنت را می‌بست
+                    bool leftover = IsDerafshProxy(server);
+                    prefs.Set("prev_proxy_enable", enable is int on && !leftover ? on : 0);
+                    prefs.Set("prev_proxy_server", leftover ? "" : server ?? "");
+                    prefs.Set("prev_proxy_had_server", server != null && !leftover);
+                    prefs.Set("prev_proxy_had_enable", enable != null);
+                    prefs.Set("prev_proxy_saved", true);
+                }
+                prefs.Remove("prev_proxy_restoring");
+                key.SetValue("ProxyServer", DerafshProxy);
+                addressWritten = true;
+                key.SetValue("ProxyEnable", 1);
+                RefreshProxy();
+                return true;
+            }
+            catch
+            {
+                RestoreProxy(rollback: addressWritten);
+                return false;
+            }
+        }
+
+        private static void DisableProxy() => RestoreProxy();
+
+        // پروکسی روی آدرس درفش روشن مانده، بی‌نشان ذخیره (نسخه‌های قبلی)، و هیچ برنامه‌ای پشت آن پورت نیست: اینترنت کاربر بسته است
+        private static void DropDeadProxy()
         {
             try
             {
                 using var key = Registry.CurrentUser.OpenSubKey(InternetSettings, true);
-                if (key == null) return;
-                if (!s_proxyEnabled && !IsDerafshProxy(key.GetValue("ProxyServer")))
-                {
-                    Preferences.Default.Set("prev_proxy_enable", key.GetValue("ProxyEnable") is int on ? on : 0);
-                    Preferences.Default.Set("prev_proxy_server", key.GetValue("ProxyServer") as string ?? "");
-                    Preferences.Default.Set("prev_proxy_saved", true);
-                }
-                key.SetValue("ProxyEnable", 1);
-                key.SetValue("ProxyServer", DerafshProxy);
-                s_proxyEnabled = true;
+                if (key == null || Preferences.Default.Get("prev_proxy_saved", false)) return;
+                if (!IsDerafshProxy(key.GetValue("ProxyServer")) || key.GetValue("ProxyEnable") is not 1) return;
+                if (System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(p => p.Port == 10809)) return;
+                key.SetValue("ProxyEnable", 0);
                 RefreshProxy();
             }
             catch { }
         }
 
-        private static void DisableProxy() => RestoreProxy();
-
-        private static void RestoreProxy()
+        private static void RestoreProxy(bool rollback = false)
         {
             try
             {
+                var prefs = Preferences.Default;
+                // Other applications may use exactly the same local proxy address.
+                if (!prefs.Get("prev_proxy_saved", false)) return;
                 using var key = Registry.CurrentUser.OpenSubKey(InternetSettings, true);
                 if (key == null) return;
-                // پروکسی الان مال درفش نیست (کاربر یا برنامه‌ی دیگه عوضش کرده): دست نمی‌زنیم
-                if (!IsDerafshProxy(key.GetValue("ProxyServer"))) { s_proxyEnabled = false; return; }
-                if (Preferences.Default.Get("prev_proxy_saved", false))
+                bool ours = IsDerafshProxy(key.GetValue("ProxyServer"));
+                bool enabled = key.GetValue("ProxyEnable") is 1;
+                // Preserve both an external address change and a manual switch to off.
+                if (ours && (enabled || rollback || prefs.Get("prev_proxy_restoring", false)))
                 {
-                    key.SetValue("ProxyEnable", Preferences.Default.Get("prev_proxy_enable", 0));
-                    key.SetValue("ProxyServer", Preferences.Default.Get("prev_proxy_server", ""));
+                    prefs.Set("prev_proxy_restoring", true);
+                    if (prefs.Get("prev_proxy_had_enable", true))
+                        // نسخه‌های قبلی گاهی آدرس خود درفش را «تنظیم قبلی» ذخیره کرده بودند: روشن برنگردد، وگرنه اینترنت بسته می‌ماند
+                        key.SetValue("ProxyEnable", IsDerafshProxy(prefs.Get("prev_proxy_server", "")) ? 0 : prefs.Get("prev_proxy_enable", 0));
+                    else key.DeleteValue("ProxyEnable", false);
+                    if (prefs.Get("prev_proxy_had_server", true))
+                        key.SetValue("ProxyServer", prefs.Get("prev_proxy_server", ""));
+                    else key.DeleteValue("ProxyServer", false);
+                    RefreshProxy();
                 }
-                else key.SetValue("ProxyEnable", 0);
-                Preferences.Default.Remove("prev_proxy_saved");
-                s_proxyEnabled = false;
-                RefreshProxy();
+                prefs.Remove("prev_proxy_restoring");
+                prefs.Remove("prev_proxy_saved");
+                prefs.Remove("prev_proxy_server");
+                prefs.Remove("prev_proxy_enable");
+                prefs.Remove("prev_proxy_had_server");
+                prefs.Remove("prev_proxy_had_enable");
             }
-            catch { }
+            catch { }   // Preserve the saved state for recovery on the next launch.
         }
 
         private static void RefreshProxy() { InternetSetOption(IntPtr.Zero, 39, IntPtr.Zero, 0); InternetSetOption(IntPtr.Zero, 37, IntPtr.Zero, 0); }

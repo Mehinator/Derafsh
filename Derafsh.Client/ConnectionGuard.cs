@@ -243,7 +243,7 @@ namespace Derafsh.Client
                 }
 
                 // ترافیک خود کاربر (فقط اندروید معلومه): ۳ ثانیه‌ی اخیر، ۱۰ تا ۴ ثانیه پیش، و یه دقیقه‌ی اخیر
-                bool stats = _tunnelBytes != null, flowing = false, active = true, waiting = false, dropped = false;
+                bool stats = _tunnelBytes != null, flowing = false, active = true, waiting = false, dropped = false, starved = false;
                 double trickle = 0;
                 if (stats)
                 {
@@ -263,6 +263,7 @@ namespace Derafsh.Client
                     active = d - history[0].down >= 100 * 1024;
                     // برنامه‌ها می‌فرستن (درخواست، اتصال تازه) ولی چیزی برنمی‌گرده
                     waiting = history.Count >= 4 && up3 >= 0.3 && down3 < 1;
+                    starved = history.Count >= 10 && up3 >= 0.3 && Starved(d - history[0].down, u - history[0].up, Rate(10, 0, true), Rate(10, 0, false));
                     // داشت تند می‌اومد و یهو هیچی (ویدیو ایستاد؛ یا بافرش پر شد، که یه درخواست کوچک ضرری نداره)
                     dropped = history.Count >= 10 && Rate(10, 4, true) >= FlowingSpeed && down3 < 1;
                     trickle = Rate(20, 0, true);
@@ -325,7 +326,7 @@ namespace Derafsh.Client
                     SearchAgain();   // سرعت برگشت
                 }
                 bool quiet = now < quietUntil;
-                if (!waiting) waitingSince = DateTime.MaxValue;
+                if (!waiting && !starved) waitingSince = DateTime.MaxValue;
                 else if (waitingSince == DateTime.MaxValue) waitingSince = now;
                 // بعد از یک دانلود فعال، چند ثانیه درخواست بی‌پاسخ ارزش بررسی زودتر را دارد.
                 bool videoDue = !pinned && !flowing && !quiet && _switchLock.CurrentCount > 0 &&
@@ -512,7 +513,7 @@ namespace Derafsh.Client
             return (download, download && await youtube, speed, bytes >= VideoMinimum);
         }
 
-        private static async Task<bool> YouTubeOkAsync(CancellationToken token)
+        internal static async Task<bool> YouTubeOkAsync(CancellationToken token)
         {
             try
             {
@@ -548,6 +549,10 @@ namespace Derafsh.Client
         // تماشای ویدیو در یک دقیقهٔ اخیر: دانلود زیاد و خیلی بیشتر از آپلود. تماس صوتی و تصویری نه، چون تعویض سرور قطعش می‌کند
         internal static bool LooksLikeVideo(long down, long up) => down >= 1_000_000 && down > up * 3;
 
+        // ویدیو می‌آمد و حالا ده ثانیه است فقط چند کیلوبایت می‌رسد، با اینکه برنامه‌ها هنوز می‌خواهند. قبلاً دیده نمی‌شد: نه «هیچ» بود
+        // (waiting) و نه آن‌قدر که کندی حساب شود. فقط باعث یک نمونهٔ دانلود می‌شود؛ تعویض مثل قبل دو نمونهٔ ناموفق می‌خواهد
+        internal static bool Starved(long down, long up, double down10, double up10) => LooksLikeVideo(down, up) && down10 < 5 && up10 >= 0.3;
+
         // سرور فعلی سالم ولی برای ویدیو کند است: چند سرور که قبلاً سریع بودند یکی‌یکی اندازه گرفته می‌شوند و فقط اگر یکی همین حالا
         // دست‌کم یک و نیم برابر سریع‌تر بود، عوض می‌شود.
         internal async Task<bool> SwitchToFasterAsync(int current)
@@ -572,7 +577,7 @@ namespace Derafsh.Client
         internal async Task<bool> RefreshRouteAsync(string? link, int network)
         {
             const string mark = "\"dialMode\"";
-            if (string.IsNullOrEmpty(link) || !File.Exists(CurrentConfigPath)) return true;
+            if (string.IsNullOrEmpty(link) || WarpRoute.IsWarp(link) || !File.Exists(CurrentConfigPath)) return true;
             if (!await _switchLock.WaitAsync(0)) return false;
             try
             {
@@ -582,7 +587,12 @@ namespace Derafsh.Client
                 if (has == had) return has || !OpenRoute.Needed;
                 string path = Path.Combine(XrayProc.WorkDir, $"spare_{++_fileGen % 3}.json");
                 await File.WriteAllTextAsync(path, fresh);
-                if (!await _switchTo(new Spare("", link, path)))
+                // کاربر در این فاصله سرور دیگری انتخاب کرده یا قطع کرده: موتور و کانفیگ مال انتخاب تازه‌اند، دست نخورند
+                bool Changed() => link != _currentLink() || _cts.IsCancellationRequested;
+                if (Changed()) return true;
+                bool switched = await _switchTo(new Spare("", link, path));
+                if (Changed()) return true;
+                if (!switched)
                 {
                     await _switchTo(new Spare("", link, CurrentConfigPath));
                     return false;
@@ -653,6 +663,7 @@ namespace Derafsh.Client
                     // هیچ‌کدوم جواب نداد: شاید اینترنت خود دستگاه قطعه، نه سرورها؛ اون‌وقت مرده حساب نمی‌شن
                     if (alive.Count == 0 && weak == null && batch.Count >= 3 && !await InternetUpAsync())
                     {
+                        if (_cts.IsCancellationRequested) return false;
                         if (engineChanged && File.Exists(CurrentConfigPath)) try { await _switchTo(new Spare("", "", CurrentConfigPath)); } catch { }
                         Log($"{reason}: اینترنت خود دستگاه قطع بود");
                         Lost?.Invoke(ReasonOffline);
@@ -671,6 +682,7 @@ namespace Derafsh.Client
                     foreach (var c in order)
                     {
                         if (_cts.IsCancellationRequested) return false;
+                        if (WarpRoute.IsWarp(c.Link) && WarpRoute.Link == null) continue;   // وسط جست‌وجو خاموش شد
                         string path = Path.Combine(XrayProc.WorkDir, $"spare_{++_fileGen % 3}.json");
                         try
                         {
@@ -707,14 +719,15 @@ namespace Derafsh.Client
                 }
                 // هیچ‌کدوم دانلود رو رد نکرد (شاید فیلتر همه‌ی دانلودهای طولانی رو می‌بنده): اولین سروری که دست‌کم جواب داد
                 if (weak != null && !_cts.IsCancellationRequested && KeepCurrent()) return true;   // در این فاصله ترافیک کاربر برگشت
-                if (weak != null && !_cts.IsCancellationRequested && !NetworkGone())
+                if (_cts.IsCancellationRequested) return false;
+                if (weak != null && !NetworkGone())
                 {
                     try
                     {
                         string path = Path.Combine(XrayProc.WorkDir, $"spare_{++_fileGen % 3}.json");
                         await File.WriteAllTextAsync(path, await SessionConfig.BuildAsync(weak.Link, XrayProc.SessionPort));
                         var spare = new Spare(weak.Name, weak.Link, path, weak.Speed);
-                        if (await _switchTo(spare) && (await ProbeAsync(6) || await ProbeAsync(6, alternate: true)))
+                        if (await _switchTo(spare) && (await ProbeAsync(6) || await ProbeAsync(6, alternate: true)) && !_cts.IsCancellationRequested)
                         {
                             Commit(spare, path, weak, slow: true);
                             return true;
@@ -722,7 +735,7 @@ namespace Derafsh.Client
                     }
                     catch { }
                 }
-                if (engineChanged && File.Exists(CurrentConfigPath))
+                if (engineChanged && !_cts.IsCancellationRequested && File.Exists(CurrentConfigPath))
                     try { await _switchTo(new Spare("", "", CurrentConfigPath)); } catch { }
                 if (NetworkGone() || reason == ReasonNetwork) return false;
                 Log($"{reason}: سرور سالم دیگری پیدا نشد ({tried.Count} تست شد)");
@@ -821,7 +834,7 @@ namespace Derafsh.Client
         private int ReadyCount { get { lock (_readyLock) return _ready.Count; } }
 
         // اینترنت خود دستگاه (بدون VPN و پروکسی) وصله؟ یه سایت ایرانی یا کلادفلر جواب بده، با هر کدی
-        private static async Task<bool> InternetUpAsync()
+        internal static async Task<bool> InternetUpAsync()
         {
             using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(6) };
             var tries = new[] { "https://www.digikala.com/", "https://www.aparat.com/", "http://cp.cloudflare.com/generate_204" }.Select(async url =>
@@ -846,11 +859,15 @@ namespace Derafsh.Client
             string? currentHost = current == null ? null : IdentityOf(current);
             var hosts = new HashSet<string>();
             var list = new List<Candidate>();
-            var source = (includeReady ? Ready() : new List<Candidate>()).Concat(ReadPool()).Concat(CloudTail());
+            bool warpAllowed = Locations.Selected.Length == 0 && !Preferences.Default.Get("require_gemini", false) && WarpRoute.Link != null;
+            var source = (includeReady ? Ready() : new List<Candidate>()).Concat(ReadPool())
+                         .Concat(warpAllowed && WarpRoute.Link is { } warp ? new[] { new Candidate("WARP", warp) } : Array.Empty<Candidate>())
+                         .Concat(CloudTail());
             foreach (var c in source)
             {
                 if (list.Count >= take) break;
                 if (c.Link == current || tried.Contains(c.Link) || IsDead(c.Link)) continue;
+                if (!warpAllowed && WarpRoute.IsWarp(c.Link)) continue;   // خاموش شده، ولی هنوز در صف قبلی است
                 string host = IdentityOf(c.Link);
                 if ((host.Length > 0 && host == currentHost) || !hosts.Add(host.Length > 0 ? host : c.Link)) continue;
                 list.Add(c);

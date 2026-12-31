@@ -12,6 +12,7 @@
 
 	<ItemGroup>
 		<Compile Include="..\..\Derafsh.Client\Service\ConfigService.cs" Link="App\ConfigService.cs" />
+		<Compile Include="..\..\Derafsh.Client\LinkText.cs" Link="App\LinkText.cs" />
 		<Compile Include="..\..\Derafsh.Client\Models\Server.cs" Link="App\Server.cs" />
 		<Compile Include="..\..\Derafsh.Client\Models\ConfigDto.cs" Link="App\ConfigDto.cs" />
 	</ItemGroup>

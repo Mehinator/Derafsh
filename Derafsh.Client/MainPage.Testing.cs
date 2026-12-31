@@ -45,9 +45,20 @@ namespace Derafsh.Client
         private IEnumerable<Server> RowsOf(string config) => AllServers.Where(x => x.Config == config);
 
         // ---------- جمینی ----------
+        // اجرای دستی و انتخاب خودکار هر دو منتظر همان نتیجه بمانند.
+        private readonly Dictionary<string, Task> _geminiTests = new();
+
         private async Task TestGemini(string config)
         {
-            if (_geminiCache.TryGetValue(config, out var now) && now == "testing") return;
+            if (_geminiTests.TryGetValue(config, out var running)) { await running; return; }
+            var test = RunGeminiAsync(config);
+            _geminiTests[config] = test;
+            try { await test; }
+            finally { _geminiTests.Remove(config); }
+        }
+
+        private async Task RunGeminiAsync(string config)
+        {
             SetGemini(config, "testing");
             string result;
             XrayProc? proc = null; int port = 0; string? configPath = null;
@@ -110,20 +121,27 @@ namespace Derafsh.Client
         // اولین سرور (به ترتیب سرعت) که جمینی رو باز می‌کنه؛ سه‌تا سه‌تا تست می‌شن و نتیجه‌ی قبلی هر سرور دوباره استفاده می‌شه
         private async Task<Server?> FirstWithGeminiAsync(List<Server> working)
         {
+            int generation = _discoverGen;
+            string location = Locations.Selected;
+            bool Stale() => _cancelFind || generation != _discoverGen || location != Locations.Selected || !RequireGemini;
+            bool KnownGood(Server s) => _geminiCache.TryGetValue(s.Config, out var g) && IsGeminiOk(g);
             foreach (var batch in working.Take(12).Chunk(3))
             {
-                if (_cancelFind) return null;
-                var untested = batch.Where(s => !_geminiCache.ContainsKey(s.Config) || _geminiCache[s.Config] == "testing").ToList();
-                if (untested.Any())
+                if (Stale()) return null;
+                var untested = batch.Where(s => !_geminiCache.TryGetValue(s.Config, out var state) || state == "testing").ToList();
+                if (untested.Count > 0)
                 {
-                    StatusLabel.Text = $"بررسی Gemini روی {Fa(untested.Count)} سرور…";
-                    await Task.WhenAll(untested.Select(s => TestGemini(s.Config)));
+                    string progress = $"بررسی Gemini روی {Fa(untested.Count)} سرور…";
+                    StatusLabel.Text = progress;
+                    try { await Task.WhenAll(untested.Select(s => TestGemini(s.Config))); }
+                    finally { if (StatusLabel.Text == progress) StatusLabel.Text = ""; }
+                    if (Stale()) return null;
                 }
-                var ok = batch.FirstOrDefault(s => _geminiCache.TryGetValue(s.Config, out var g) && IsGeminiOk(g));
-                if (ok != null) { StatusLabel.Text = ""; return ok; }
+                var ok = batch.FirstOrDefault(KnownGood);
+                if (ok != null) return ok;
             }
-            StatusLabel.Text = "";
-            return null;
+            // سقف آزمایش همان ۱۲ است، نتیجهٔ موفق موجود را از دست نده.
+            return working.Skip(12).FirstOrDefault(KnownGood);
         }
 
         // ---------- پینگ ----------
@@ -138,15 +156,20 @@ namespace Derafsh.Client
             if (!_pinging.Add(config)) return;   // همین کانفیگ همین الان در حال تسته
             foreach (var x in RowsOf(config)) x.IsPinging = true;
             int ping = NoReply, speed = -1;
+            string network = NetworkHistory.NetworkKey;
             try { (ping, speed) = await MeasureAsync(config, quick); }
             catch { }
             finally
             {
                 _pinging.Remove(config);
-                _pingCache[config] = ping;
-                if (speed >= 0) _speedCache[config] = speed; else _speedCache.Remove(config);
-                foreach (var x in RowsOf(config)) { x.Ping = ping; x.Speed = speed; x.IsPinging = false; }
-                NetworkHistory.Record(config, ping is > 0 and < NoReply, Math.Max(0, speed));
+                foreach (var x in RowsOf(config)) x.IsPinging = false;
+                if (network == NetworkHistory.NetworkKey)   // وسط تست اینترنت عوض شد: نتیجه مال این یکی نیست
+                {
+                    _pingCache[config] = ping;
+                    if (speed >= 0) _speedCache[config] = speed; else _speedCache.Remove(config);
+                    foreach (var x in RowsOf(config)) { x.Ping = ping; x.Speed = speed; }
+                    NetworkHistory.Record(config, ping is > 0 and < NoReply, Math.Max(0, speed));
+                }
             }
         }
 
@@ -217,7 +240,7 @@ namespace Derafsh.Client
         // vmess (لینک base64) و hysteria2 (UDP) و لینک‌هایی که آدرسشون خونده نمی‌شه مستقیم با xray تست می‌شن.
         private static async Task<bool> ServerReachableAsync(string config, int timeoutSeconds = 4)
         {
-            if (config.StartsWith("vmess://") || config.StartsWith("hysteria2://") || config.StartsWith("hy2://")) return true;
+            if (config.StartsWith("vmess://") || config.StartsWith("hysteria2://") || config.StartsWith("hy2://") || WarpRoute.IsWarp(config)) return true;
             if (config.StartsWith("ss://") && !config.Split('#')[0].Contains('@')) return true;   // ss قدیمی: آدرس داخل base64
             if (!Uri.TryCreate(config, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host)) return true;
             // حالت تونل ویندوز: DNS ویندوز از داخل VPN می‌ره؛ اگه اتصال افتاده باشه، اسم هیچ سروری پیدا نمی‌شد و سرور تازه‌ای
@@ -393,6 +416,7 @@ namespace Derafsh.Client
             {
                 string? current = CurrentLink();
                 cloud ??= _configService.ParseFile(CloudPath, false).Select(s => s.Config).Distinct().Where(Locations.Matches);
+                if (Locations.Selected.Length == 0 && WarpRoute.Link is { } warp) cloud = cloud.Prepend(warp);
                 if (OwnServerLink() is { } own) cloud = cloud.Prepend(own).Distinct();
                 known = cloud.Where(c => c != current && NetworkHistory.Score(c) > 0 && NetworkHistory.LastSpeed(c) >= OkSpeed)
                              .OrderByDescending(NetworkHistory.Score).Take(8)
@@ -457,6 +481,8 @@ namespace Derafsh.Client
             var cloud = _configService.ParseFile(CloudPath, false).Select(s => s.Config).Distinct().Where(c => allLocations || Locations.Matches(c)).ToList();
             string? own = OwnServerLink();
             if (own != null) { cloud.Remove(own); cloud.Insert(0, own); }
+            string? warp = WarpRoute.Link is { } w && (allLocations || Locations.Matches(w)) ? w : null;
+            if (warp != null) cloud.Insert(own != null ? 1 : 0, warp);
             if (cloud.Count == 0)
             {
                 // توی مکان انتخابی سروری نیست (یا هنوز لیستی نیست): تست تموم‌شده حساب می‌شه تا «اتصال» منتظر نمونه
@@ -473,6 +499,7 @@ namespace Derafsh.Client
                 LoadConfigs();
             }
 
+            if (!isConnected) _ = SetUpWarpAsync();
             // از همین الان «در حال تست»؛ وگرنه «اتصال» که منتظر تسته، تا جواب پیدا کردن اینترنت (پایین) یه تست دیگه راه می‌انداخت
             _discovering = true;
             // کدوم اینترنت؟ تا سرورهایی که روی همین اینترنت خوب بودن اول تست بشن
@@ -487,6 +514,7 @@ namespace Derafsh.Client
             if (open) SessionConfig.LoadCdnDomains();
             var queue = cloud.Where(c => !_pingCache.ContainsKey(c))
                              .OrderByDescending(c => c == own)
+                             .ThenByDescending(c => c == warp)
                              .ThenByDescending(c => favs.Contains(FavKey(c)))
                              .ThenByDescending(c => open && ConfigService.GoesThroughCloudflare(c))
                              .ThenByDescending(c => Math.Round(NetworkHistory.Score(c) + CommunityReports.Score(c)))
@@ -564,7 +592,7 @@ namespace Derafsh.Client
                         // کند هم «جواب داد» ثبت می‌شود تا دفعهٔ بعد جزو ۲۰ تای اول باشد، نه ته صف
                         if (!ok && _slowCache.TryGetValue(config, out var slow)) NetworkHistory.Record(config, true, Math.Min(MinUsefulSpeed - 1, SlowSpeed(slow.received)));
                         else NetworkHistory.Record(config, ok, Math.Max(0, speed));
-                        if (config != own) CommunityReports.Add(config, ok, Math.Max(0, speed));   // فقط لیست آنلاین؛ آدرس سرور شخصی هیچ‌وقت
+                        if (config != own && config != warp) CommunityReports.Add(config, ok, Math.Max(0, speed));   // فقط لیست آنلاین؛ آدرس سرور شخصی هیچ‌وقت
                         done++;
                         if (ok)
                         {
@@ -631,11 +659,72 @@ namespace Derafsh.Client
             }
         }
 
+        // ---------- WARP (WarpRoute) ----------
+        private bool _warpAccepted;
+        private async Task<bool> AskWarpAsync()
+        {
+            _warpAccepted = await DisplayAlertAsync("سرور WARP را هم می‌خواهید؟",
+                    "رایگان و سریع روی همراه اول. سایت‌های تحریمی مثل Gemini را باز نمی‌کند.\n\nبا «تأیید» شرایط کلودفلر را می‌پذیرید. بعداً از تنظیمات هم عوض می‌شود.",
+                    "تأیید", "رد");
+            return _warpAccepted;
+        }
+
+        // بار اول: کلید این دستگاه گرفته می‌شود (از داخل اتصال، یا مستقیم وقتی هنوز وصل نیستیم) و WARP همان لحظه تست می‌شود
+        private async Task SetUpWarpAsync()
+        {
+            bool direct = !isConnected;
+            if (!direct && !WarpRoute.Asked && Locations.Selected.Length == 0 && PageInFront)
+            {
+                WarpRoute.Asked = true;
+                if (!await AskWarpAsync()) return;
+                WarpCheck.IsToggled = true;   // OnWarpChanged بقیه‌ی کار را می‌کند
+                return;
+            }
+            if (!WarpRoute.NeedsKey(direct)) return;
+            using (var client = direct ? new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(10) }
+                                       : XrayProc.SocksClient(XrayProc.OwnPort, TimeSpan.FromSeconds(20)))
+                if (!await WarpRoute.RegisterAsync(client, direct)) return;
+            await TestWarpAsync();
+        }
+
+        private bool PageInFront =>
+#if ANDROID
+            !_pagePaused && Navigation.ModalStack.Count == 0;
+#else
+            Navigation.ModalStack.Count == 0;
+#endif
+
+        private async Task TestWarpAsync()
+        {
+            if (WarpRoute.Link is not { } warp || _pingCache.ContainsKey(warp)) return;
+            string network = NetworkHistory.NetworkKey;
+            var results = await ServerProbe.MeasureManyAsync(new[] { warp }, CancellationToken.None, concurrentDownloads: 1);
+            if (network != NetworkHistory.NetworkKey || WarpRoute.Link == null) return;
+            var (ping, speed, youtube) = results.GetValueOrDefault(warp);
+            _pingCache[warp] = ping > 0 ? ping : NoReply;
+            NetworkHistory.Record(warp, ping > 0, Math.Max(0, speed));
+            if (ping <= 0) return;
+            _speedCache[warp] = speed;
+            if (youtube) NoYouTube.Remove(warp); else NoYouTube.Add(warp);
+            if (Locations.Matches(warp)) AddOnlineRow(warp);
+            UpdatePool();
+            UpdateHome();
+        }
+
+        private void ForgetWarpResults(string warp)
+        {
+            _pingCache.Remove(warp); _speedCache.Remove(warp); _slowCache.Remove(warp); _geminiCache.Remove(warp);
+            if (_currentList == ListOnline) LoadConfigs();
+            UpdatePool();
+        }
+
         // ---------- وقتی هیچ سروری جواب نداد ----------
         // ویندوز: یک VPN دیگر که کل اینترنت را می‌برد، دلیل محتمل‌تری از سرورهاست؛ جای متن معمولی همین گفته می‌شود
         private static string NoServerText(string usual)
         {
 #if WINDOWS
+            if (XrayProc.EngineProblem == "missing") return "فایل موتور درفش (xray.exe) در پوشه‌ی Core نیست؛ معمولاً آنتی‌ویروس پاکش می‌کند. درفش را در آنتی‌ویروس مجاز کنید و برنامه را دوباره از فایل دانلودی باز کنید.";
+            if (XrayProc.EngineProblem is { } problem) return $"موتور درفش (xray.exe) اجرا نشد ({problem})، برای همین هیچ سروری تست نشد. برنامه را دوباره از فایل دانلودی باز کنید؛ اگر درست نشد، از تنظیمات «گزارش مشکل» را بفرستید.";
             if (WinUI.Tunnel.OtherVpn() is { } vpn) return $"یک VPN دیگر روی ویندوز روشن است («{vpn}») و جلوی اتصال درفش را می‌گیرد. آن را خاموش کنید و دوباره امتحان کنید.";
 #endif
             return usual;

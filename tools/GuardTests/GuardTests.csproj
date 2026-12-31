@@ -11,6 +11,7 @@
     <Compile Include="../../Derafsh.Client/OwnServer.cs" Link="OwnServer.cs" />
     <Compile Include="../../Derafsh.Client/AppVersion.cs" Link="AppVersion.cs" />
     <Compile Include="../../Derafsh.Client/DebugLog.cs" Link="DebugLog.cs" />
+    <Compile Include="../../Derafsh.Client/WarpRelay.cs" Link="WarpRelay.cs" />
     <Compile Include="../../Derafsh.Client/LinkText.cs" Link="LinkText.cs" />
   </ItemGroup>
 </Project>

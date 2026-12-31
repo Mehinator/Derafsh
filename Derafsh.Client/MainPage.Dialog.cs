@@ -39,7 +39,11 @@ namespace Derafsh.Client
                 OnDialogSizeChanged(null, EventArgs.Empty);
                 DialogView.IsVisible = true;
                 SetUpDialogKeys();
-                (accept == null || delete ? DialogCancel : DialogAccept).Focus();
+                // کمی بعد: ویندوز تا چیده شدن پیغام فوکوس را قبول نمی‌کند و خودش روی دکمه‌ی اول می‌گذارد؛ برای «حذف»، Enter نباید حذف کند
+                Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(80), () =>
+                {
+                    if (_dialogAnswer == answer) (accept == null || delete ? DialogCancel : DialogAccept).Focus();
+                });
                 _ = DialogScroll.ScrollToAsync(0, 0, false);
                 return await answer.Task;
             }
@@ -55,7 +59,12 @@ namespace Derafsh.Client
         private void OnDialogAccept(object? sender, EventArgs e) => _dialogAnswer?.TrySetResult(true);
         private void OnDialogCancel(object? sender, EventArgs e) => _dialogAnswer?.TrySetResult(false);
         // صفحه‌ی کوتاه یا افقی: دکمه‌ها دیده شوند، متن پیمایش شود
-        private void OnDialogSizeChanged(object? sender, EventArgs e) => DialogScroll.MaximumHeightRequest = Math.Max(90, Height - 260);
+        private void OnDialogSizeChanged(object? sender, EventArgs e)
+        {
+            DialogScroll.MaximumHeightRequest = Math.Max(90, Height - 260);
+            // عرض از کد، نه Margin همراه MaximumWidthRequest: آن دو با هم در ویندوزِ راست‌به‌چپ کارت را جابه‌جا و لبه‌اش را بریده نشان می‌دهند
+            if (Width > 0) DialogCard.WidthRequest = Math.Clamp(Width - 48, 200, 400);
+        }
         private void OnDialogBackTapped(object? sender, TappedEventArgs e) { }   // ضربه بیرون پیغام به صفحه‌ی زیرش نرسد
 
 #if WINDOWS

@@ -196,6 +196,20 @@ namespace Derafsh.Client
 
         private string? _updateUrl, _updateTag, _updateDigest;
 
+        // درفش خودش بسته و دوباره باز می‌شود (حالت تونل، به‌روزرسانی): سروری که کاربر انتخاب کرده همان بماند.
+        // ۳۱ دسامبر ۲۰۲۶: بعد از «ادامه»ی حالت تونل، به‌جای سرور شخصی به سرور خودکار وصل شد
+        private const string RestartServerKey = "restart_server";
+        private void KeepChosenServer() =>
+            Preferences.Default.Set(RestartServerKey, !_autoServer && _currentServer != null ? _currentServer.Config : "");
+
+        private void RestoreChosenServer()
+        {
+            string link = Preferences.Default.Get(RestartServerKey, "");
+            Preferences.Default.Remove(RestartServerKey);
+            if (link.Length == 0 || !_autoServer) return;
+            if ((AllServers.FirstOrDefault(x => x.Config == link) ?? NewServer(link)) is { } server) ChooseServer(server);
+        }
+
         private void StartUpdateChecks()
         {
 #if WINDOWS
@@ -211,7 +225,7 @@ namespace Derafsh.Client
             }
             // قبل از به‌روزرسانی وصل بود، یا برای حالت تونل با دسترسی مدیر دوباره باز شد: دوباره وصل شو
             if (WinUI.SelfUpdate.ShouldReconnect)
-                Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1.5), () => { if (!isConnected && !_connecting) OnConnectButtonClicked(this, EventArgs.Empty); });
+                Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1.5), () => { if (isConnected || _connecting) return; RestoreChosenServer(); OnConnectButtonClicked(this, EventArgs.Empty); });
 #elif ANDROID
             ApkInstall.Cleanup(AppVersion.Current);
             // همین الان از داخل برنامه به‌روز شد (نصب‌کننده‌ی اندروید درفش قبلی رو بست، و VPN رو هم)؛ اگه قبلش وصل بود، دوباره وصل شو
@@ -226,7 +240,7 @@ namespace Derafsh.Client
                 UpdateLaterButton.Text = "بستن";
                 UpdateBanner.IsVisible = true;
                 if (reconnect)
-                    Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1.5), () => { if (!isConnected && !_connecting) OnConnectButtonClicked(this, EventArgs.Empty); });
+                    Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1.5), () => { if (isConnected || _connecting) return; RestoreChosenServer(); OnConnectButtonClicked(this, EventArgs.Empty); });
             }
 #endif
             var timer = Dispatcher.CreateTimer();
@@ -368,6 +382,7 @@ namespace Derafsh.Client
                 UpdateText.Text = $"نصب درفش {version}: در پنجره‌ی اندروید «نصب» را بزنید. بعد از نصب درفش را باز کنید.";
                 Preferences.Default.Set(InstallingKey, version);
                 Preferences.Default.Set(ReconnectKey, isConnected);
+                KeepChosenServer();
                 try { ApkInstall.Install(apk); }
                 catch (Exception e)
                 {
@@ -383,6 +398,7 @@ namespace Derafsh.Client
                 _discoverGen++;   // تست تازه‌ای xray روشن نکنه
                 if (isConnected) Disconnect();
                 CleanupOnExit();   // پروکسی ویندوز برمی‌گرده و همه‌ی xrayها (تست‌ها هم) بسته می‌شن، وگرنه فایل‌هاشون عوض نمی‌شن
+                KeepChosenServer();
                 WinUI.SelfUpdate.Install(newDir, reconnect);
                 WinUI.Tray.Remove();
                 Application.Current?.Quit();

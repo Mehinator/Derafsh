@@ -742,7 +742,7 @@
         <Grid.GestureRecognizers>
             <TapGestureRecognizer Tapped="OnDialogBackTapped" />
         </Grid.GestureRecognizers>
-        <Border Style="{StaticResource Card}" Padding="20" Margin="24" MaximumWidthRequest="400" VerticalOptions="Center">
+        <Border x:Name="DialogCard" Style="{StaticResource Card}" Padding="20" HorizontalOptions="Center" VerticalOptions="Center">
             <VerticalStackLayout Spacing="12">
                 <Label x:Name="DialogTitle" Style="{StaticResource RowTitle}" FontSize="17" LineBreakMode="WordWrap" SemanticProperties.HeadingLevel="Level1" />
                 <ScrollView x:Name="DialogScroll" MaximumHeightRequest="340">

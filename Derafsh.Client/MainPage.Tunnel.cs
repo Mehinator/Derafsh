@@ -86,6 +86,7 @@ namespace Derafsh.Client
                 "برای حالت تونل، درفش باید با اجازه‌ی مدیر ویندوز باز شود. بعد از «ادامه» ویندوز می‌پرسد؛ «Yes» را بزنید. درفش دوباره باز می‌شود و خودش وصل می‌شود.",
                 "ادامه", "بدون تونل وصل شو");
             if (!restart) return false;
+            KeepChosenServer();
             if (!WinUI.Tunnel.RestartElevated(reconnect: true))
             {
                 StatusLabel.Text = "ویندوز اجازه‌ی مدیر نداد؛ بدون حالت تونل وصل می‌شوید.";

@@ -600,7 +600,7 @@ namespace Derafsh.Client
                             if (speed >= VideoSpeed) fast++;
                             if (isConnected && _autoServer && speed >= OkSpeed && found <= SparesWhenConnected)
                                 UpdatePool();
-                            if (config != own && Locations.Matches(config)) AddOnlineRow(config);   // پیدا شده‌ها پایین لیست؛ مرتب‌سازی فقط یه بار، آخر کار
+                            if (config != own && Locations.Matches(config)) AddOnlineRow(config);   // سر جای خودش؛ ردیف‌های قبلی آخر کار یک بار دیگر مرتب می‌شوند
                             if (!_connecting && !isConnected) UpdateHome();
                         }
                         // پس از تأمین زاپاس‌ها دانلودهای باقیمانده را هم متوقف کن.
@@ -775,7 +775,10 @@ namespace Derafsh.Client
             if (_onlineGroup == null || !ServerGroups.Contains(_onlineGroup) || _onlineGroup.Any(x => x.Config == config)) return;
             var s = NewServer(config);
             if (s == null) return;
-            _onlineGroup.Add(s);
+            // همان اول سر جای خودش: تا آخر تست (چند دقیقه) لیست به ترتیب پیدا شدن می‌ماند و بی‌ترتیب دیده می‌شد
+            int at = 0;
+            while (at < _onlineGroup.Count && Ordered(new[] { _onlineGroup[at], s })[0] != s) at++;
+            _onlineGroup.Insert(at, s);
             UpdateOnlineHeader();
             UpdateEmptyState();
         }

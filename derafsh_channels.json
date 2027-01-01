@@ -78,6 +78,12 @@
    "name": "vpn_Click",
    "ok_at_check": 36
   },
+  "vpnbaz": {
+   "added": "2027-01-01",
+   "fails": 0,
+   "name": "VPNBaz",
+   "ok_at_check": 10
+  },
   "vpnine1": {
    "added": "2026-12-26",
    "fails": 0,
@@ -105,6 +111,12 @@
    "name": "ConfigsHUB",
    "ok": 0,
    "removed": true,
+   "tested": 0
+  },
+  "entrynet": {
+   "at": 1798844321,
+   "name": "entryNET",
+   "ok": 0,
    "tested": 0
   },
   "farsroid_club": {

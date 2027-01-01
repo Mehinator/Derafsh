@@ -86,6 +86,16 @@ https://cdn.jsdelivr.net/gh/Mehinator/Derafsh@main/derafsh_sub.txt
 
 نام درفش از درفش کاویانی آمده: پرچمی که کاوه‌ی آهنگر در برابر ستم ضحاک برافراشت. این برنامه رایگان است تا همه بتوانند به اینترنت آزاد وصل شوند.
 
+<a id="donate"></a>
+
+## حمایت مالی
+
+درفش رایگان می‌ماند. اگر خواستید کمک کنید، **TON** یا **تتر (USDT) روی شبکه‌ی TON** بفرستید. ارز یا شبکه‌ی دیگری نفرستید؛ گم می‌شود.
+
+```
+UQAeVNpcO6P1fj9H7strVfPWSnOg7_Bmmuk8dFl9p_BDbBLH
+```
+
 </div>
 
 ---
@@ -103,6 +113,8 @@ https://cdn.jsdelivr.net/gh/Mehinator/Derafsh@main/derafsh_sub.txt
 
 **Download:** [latest release](https://github.com/Mehinator/Derafsh/releases/latest). Android 6+ (`arm64` fits most phones), Windows 10 1809+ (unzip and run).
 **iPhone and other apps:** add the [subscription link](https://cdn.jsdelivr.net/gh/Mehinator/Derafsh@main/derafsh_sub.txt) in Hiddify, V2Box, Streisand, v2rayNG or NekoBox.
+
+**Donate:** Derafsh stays free. If you want to help, send TON, or USDT on the TON network only, to `UQAeVNpcO6P1fj9H7strVfPWSnOg7_Bmmuk8dFl9p_BDbBLH`.
 
 The servers are free and run by unknown people: prefer HTTPS sites and don't enter important passwords over them.
 

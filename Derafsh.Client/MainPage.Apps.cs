@@ -138,7 +138,7 @@ namespace Derafsh.Client
             if (!e.Value)
             {
                 if (before != null) ForgetWarpResults(before);
-                if (isConnected && WarpRoute.InUse) StatusLabel.Text = "WARP خاموش شد؛ همین اتصال تا وقتی قطعش کنید می‌ماند.";
+                if (isConnected && WarpRoute.InUse) StatusLabel.Text = Rtl("WARP خاموش شد؛ همین اتصال تا وقتی قطعش کنید می‌ماند.");
             }
             else if (WarpRoute.Link != null) _ = TestWarpAsync();
             else _ = SetUpWarpAsync();

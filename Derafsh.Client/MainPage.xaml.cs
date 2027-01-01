@@ -95,7 +95,7 @@ namespace Derafsh.Client
             {
                 isConnected = true;
                 _autoServer = !ConnectionGuard.Pinned;   // سرور رو خود کاربر انتخاب کرده بود؟ (پایین، بعد از لود لیست)
-                SetConnState(ConnState.Connected, Preferences.Default.Get("connected_name", "") + "  ·  VPN روشن است");
+                SetConnState(ConnState.Connected, Rtl(Preferences.Default.Get("connected_name", "") + "  ·  VPN روشن است"));
                 SendReportsSoon();
             }
 #endif
@@ -1086,7 +1086,7 @@ namespace Derafsh.Client
             await TestGemini(link);
             if (StatusLabel.Text == checking) StatusLabel.Text = "";
             if (Stale()) return;
-            if (IsGeminiOk(_geminiCache.GetValueOrDefault(link))) { StatusLabel.Text = "Gemini و Claude روی همین سرور باز می‌شوند."; return; }
+            if (IsGeminiOk(_geminiCache.GetValueOrDefault(link))) { StatusLabel.Text = Rtl("Gemini و Claude روی همین سرور باز می‌شوند."); return; }
             if (!_autoServer)
             {
                 StatusLabel.Text = $"{Q(_currentServer?.City)} Gemini یا Claude را باز نمی‌کند. «برگشت به سرور خودکار» را بزنید.";
@@ -1888,6 +1888,8 @@ namespace Derafsh.Client
         // اسم سرورها و لیست‌ها اغلب لاتینه («@filembad»)؛ داخل جمله‌ی فارسی بدون «جداکننده‌ی جهت» (FSI…PDI)
         // ترتیب کلمه‌ها به هم می‌ریخت. FSI…PDI برای اندروید، و علامت راست‌به‌چپ (RLM) بعدش برای ویندوز که FSI رو نمی‌شناسه
         public static string Q(string? name) => $"\u200F«\u2068\u200E{name}\u200E\u2069»\u200F";
+        // سطر فارسی که با کلمه‌ی لاتین شروع می‌شود («Gemini روی…») چپ‌به‌راست چیده می‌شد؛ علامت راست‌به‌چپ اول همان سطر
+        public static string Rtl(string text) => System.Text.RegularExpressions.Regex.Replace(text, @"(?m)^(?=[^\p{L}\r\n\u200F]*[A-Za-z].*[\u0600-\u06FF])", "\u200F");
         public static string Ms(int ms) => $"\u200E{ms}\u00A0ms\u200E\u200F";
 
         // عدد با رقم فارسی، برای جمله‌های فارسی (پینگ‌ها لاتین می‌مونن تا ستونی مرتب باشن)

@@ -18,8 +18,8 @@ namespace Derafsh.Client
             {
                 var answer = _dialogAnswer = new TaskCompletionSource<bool>();
                 bool delete = accept?.StartsWith("حذف") == true;
-                DialogTitle.Text = title;
-                DialogText.Text = message;
+                DialogTitle.Text = Rtl(title);
+                DialogText.Text = Rtl(message);
                 DialogAccept.IsVisible = accept != null;
                 DialogAccept.Text = accept ?? "";
                 DialogAccept.Style = Res<Style>(delete ? "SecondaryButton" : "PrimaryButton");

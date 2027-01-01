@@ -333,8 +333,10 @@ namespace Derafsh.Client
         }
 
         private string _updateNotes = "";
+        // «1.19.0 (آزمایشی 3)»، نه «1.19.0-beta.3» که وسط جمله‌ی فارسی برعکس دیده می‌شد
+        private string UpdateVersion => AppVersion.TryParse(_updateTag, out var v) ? v.ToString() : (_updateTag ?? "").TrimStart('v', 'V');
         private async void OnUpdateDetailsClicked(object sender, EventArgs e) =>
-            await DisplayAlertAsync($"نسخه‌ی {(_updateTag ?? "").TrimStart('v', 'V')}: چه چیزی عوض شد؟", _updateNotes, "بستن");
+            await DisplayAlertAsync($"نسخه‌ی {UpdateVersion}: چه چیزی عوض شد؟", _updateNotes, "بستن");
 
         private CancellationTokenSource? _updateCts;
 #if WINDOWS || ANDROID
@@ -360,7 +362,7 @@ namespace Derafsh.Client
         // اندروید: دانلود و باز کردن نصب‌کننده‌ی اندروید (ApkInstall)؛ بعد از نصب، درفش تازه اگه وصل بودیم دوباره وصل می‌شه
         private async Task UpdateInPlaceAsync()
         {
-            string version = (_updateTag ?? "").TrimStart('v', 'V');
+            string version = UpdateVersion;
             var cts = _updateCts = new CancellationTokenSource();
             UpdateButton.Text = "لغو";
             UpdateLaterButton.IsVisible = false;
@@ -382,7 +384,7 @@ namespace Derafsh.Client
 #if ANDROID
                 string apk = await Task.Run(() => UpdateDownload.FetchAsync(_updateUrl!, _updateDigest, ApkInstall.Dir!, ways, progress, cts.Token));
                 UpdateText.Text = $"نصب درفش {version}: در پنجره‌ی اندروید «نصب» را بزنید. بعد از نصب درفش را باز کنید.";
-                Preferences.Default.Set(InstallingKey, version);
+                Preferences.Default.Set(InstallingKey, _updateTag ?? "");
                 Preferences.Default.Set(ReconnectKey, isConnected);
                 KeepChosenServer();
                 try { ApkInstall.Install(apk); }

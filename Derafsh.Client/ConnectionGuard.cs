@@ -859,7 +859,8 @@ namespace Derafsh.Client
             string? currentHost = current == null ? null : IdentityOf(current);
             var hosts = new HashSet<string>();
             var list = new List<Candidate>();
-            bool warpAllowed = Locations.Selected.Length == 0 && !Preferences.Default.Get("require_gemini", false) && WarpRoute.Link != null;
+            bool ownList = AutoList.On;   // فقط از یک لیست خود کاربر
+            bool warpAllowed = !ownList && Locations.Selected.Length == 0 && !Preferences.Default.Get("require_gemini", false) && WarpRoute.Link != null;
             var source = (includeReady ? Ready() : new List<Candidate>()).Concat(ReadPool())
                          .Concat(warpAllowed && WarpRoute.Link is { } warp ? new[] { new Candidate("WARP", warp) } : Array.Empty<Candidate>())
                          .Concat(CloudTail());
@@ -867,8 +868,10 @@ namespace Derafsh.Client
             {
                 if (list.Count >= take) break;
                 if (c.Link == current || tried.Contains(c.Link) || IsDead(c.Link)) continue;
+                if (ownList && !AutoList.Allows(c.Link)) continue;   // مانده از صف قبلی
                 if (!warpAllowed && WarpRoute.IsWarp(c.Link)) continue;   // خاموش شده، ولی هنوز در صف قبلی است
-                string host = IdentityOf(c.Link);
+                // لیست خود کاربر: چند کانفیگ روی یک سرور (پورت‌های مختلف) هم زاپاس هم‌اند
+                string host = ownList ? "" : IdentityOf(c.Link);
                 if ((host.Length > 0 && host == currentHost) || !hosts.Add(host.Length > 0 ? host : c.Link)) continue;
                 list.Add(c);
             }
@@ -897,7 +900,7 @@ namespace Derafsh.Client
 
         private void MarkDead(IEnumerable<Candidate> dead)
         {
-            lock (_deadUntil) foreach (var c in dead) _deadUntil[c.Link] = DateTime.UtcNow.AddMinutes(10);
+            lock (_deadUntil) foreach (var c in dead) _deadUntil[c.Link] = DateTime.UtcNow.AddMinutes(AutoList.On ? 1 : 10);   // لیست خود کاربر کوتاه است، زود دوباره
             lock (_readyLock) _ready = _ready.Where(x => !IsDead(x.Link)).ToList();
         }
 
@@ -924,6 +927,7 @@ namespace Derafsh.Client
 
         private IEnumerable<Candidate> CloudTail()
         {
+            if (AutoList.On) return AutoList.Links.Select(c => new Candidate(_configs.CreateServerObj(c, false)?.City ?? "", c));
             try
             {
                 var time = File.Exists(CloudPath) ? File.GetLastWriteTimeUtc(CloudPath) : DateTime.MinValue;

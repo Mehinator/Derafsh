@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Derafsh.Client/ConnectionGuard.cs" Link="ConnectionGuard.cs" />
+    <Compile Include="../../Derafsh.Client/AutoList.cs" Link="AutoList.cs" />
     <Compile Include="../../Derafsh.Client/ServerProbe.cs" Link="ServerProbe.cs" />
     <Compile Include="../../Derafsh.Client/OwnServer.cs" Link="OwnServer.cs" />
     <Compile Include="../../Derafsh.Client/AppVersion.cs" Link="AppVersion.cs" />

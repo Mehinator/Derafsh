@@ -15,6 +15,60 @@ namespace Derafsh.Client
         private string _shownPlaces = "";     // کلیدهای دکمه‌هایی که الان دیده می‌شن؛ تا وسط تست فقط با پیدا شدن جای تازه از نو ساخته بشن
 
 
+        // ---------- «خودکار از همین لیست» (AutoList) ----------
+        private const string AutoListKey = "auto-list";
+        private bool _scanOfOwnList;   // تست در جریان (یا آخری) مال لیست خود کاربر است، نه لیست آنلاین
+        private static string AutoScope => AutoList.Key + "|" + Locations.Selected;   // «اتصال» از کجا انتخاب می‌کند
+
+        private List<string> ListLinks(string key) =>
+            key == ListPersonal ? _configService.ParseFile(UserPath, true).Select(s => s.Config).Distinct().ToList()
+            : key.StartsWith(SubPrefix) ? ReadSubscriptions().FirstOrDefault(s => SubPrefix + s.Url == key) is { } sub ? sub.Links.Distinct().ToList() : new()
+            : key.StartsWith(SavedPrefix) ? ReadSavedLists().FirstOrDefault(l => SavedPrefix + l.Name == key)?.Configs.Distinct().ToList() ?? new()
+            : new();
+
+        // لیست عوض شد (کانفیگ تازه، اشتراک تازه‌شده)؛ خالی یا حذف شد: دوباره لیست آنلاین
+        private void SyncAutoList()
+        {
+            if (!AutoList.On) return;
+            var links = ListLinks(AutoList.Key);
+            if (links.Count == 0) { AutoList.Clear(); UpdateHome(); }
+            else AutoList.Choose(AutoList.Key, AutoList.Name, links);
+        }
+
+        private void ToggleAutoList()
+        {
+            if (AutoList.Key == _currentList && _autoServer) AutoList.Clear();
+            else
+            {
+                string name = _currentList == ListPersonal ? "شخصی" : _currentList.StartsWith(SubPrefix) ? SubscriptionName(_currentList[SubPrefix.Length..]) : _currentList[SavedPrefix.Length..];
+                AutoList.Choose(_currentList, name, ListLinks(_currentList));
+            }
+            _autoServer = true;
+            ConnectionGuard.Pinned = false;
+            _geminiMove++;
+            MarkRows(null);
+            if (!isConnected) _currentServer = null;
+            _discoveryDone = false;
+            StatusLabel.Text = "";
+            RefreshLocationChips();
+            UpdateHome();
+            if (!isConnected)
+            {
+                _rowTest?.Cancel();   // همان سرورها را DiscoverAsync تست می‌کند
+                if (!_isUpdating && !_connecting) _ = DiscoverAsync(fresh: false);
+            }
+            else if (CurrentLink() is { } link && AutoList.Allows(link))
+            {
+                MiniStateLabel.Text = ConnectedText();
+                UpdatePool();
+            }
+            else
+            {
+                Disconnect();
+                Task.Delay(500).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(() => OnConnectButtonClicked(this, EventArgs.Empty)));
+            }
+        }
+
         private void OpenServers(bool online)
         {
             if (online && _currentList != ListOnline)
@@ -33,7 +87,13 @@ namespace Derafsh.Client
         // فقط تست‌نشده‌ها؛ بار دوم توی همین اجرا دیگه کاری نداره.
         private void StartLocationScan()
         {
-            if (_currentList != ListOnline || _connecting || !isConnected) return;
+            if (_currentList != ListOnline || _connecting) return;
+            if (!isConnected)
+            {
+                // خودکار از لیست خود کاربر: لیست آنلاین هنوز تست نشده
+                if (AutoList.On && !_isUpdating && !(_discovering && !_scanOfOwnList)) _ = DiscoverAsync(fresh: false, online: true);
+                return;
+            }
             var cloud = _configService.ParseFile(CloudPath, false).Select(s => s.Config).Distinct();
             if (!cloud.Any(c => !_pingCache.ContainsKey(c))) return;
             if (_discovering || _isUpdating) _scanAllWhenDone = true;
@@ -44,8 +104,14 @@ namespace Derafsh.Client
         private void RefreshLocationChips(bool onlyIfNewPlaces = false)
         {
             bool online = _currentList == ListOnline;
-            LocationBar.IsVisible = online;
-            if (!online) return;
+            LocationBar.IsVisible = online || ListLinks(_currentList).Count > 0;
+            if (!online)
+            {
+                _shownPlaces = "";
+                CountryChips.ItemsSource = new List<ChipItem> { new() { Key = AutoListKey, Text = "خودکار از همین لیست", IsSelected = AutoList.Key == _currentList && _autoServer } };
+                CityChips.IsVisible = false;
+                return;
+            }
             var (countries, cities) = BuildLocationChips();
             string places = string.Join(",", countries.Concat(cities).Select(r => r.Key));
             if (onlyIfNewPlaces && places == _shownPlaces) return;
@@ -77,7 +143,7 @@ namespace Derafsh.Client
 
             var countries = new List<ChipItem>
             {
-                new() { Key = "", Text = working > 0 ? $"همه‌ی کشورها · {Fa(working)}" : "همه‌ی کشورها", IsSelected = selected.Length == 0 },
+                new() { Key = "", Text = working > 0 ? $"همه‌ی کشورها · {Fa(working)}" : "همه‌ی کشورها", IsSelected = selected.Length == 0 && !AutoList.On },
             };
             int hidden = 0;
             foreach (var country in counts.Where(x => !x.Key.Contains('|')).OrderByDescending(x => x.Value.ok).ThenByDescending(x => x.Value.all))
@@ -111,6 +177,7 @@ namespace Derafsh.Client
         private void OnLocationChipClicked(object sender, EventArgs e)
         {
             if (sender is not Button { CommandParameter: ChipItem row }) return;
+            if (row.Key == AutoListKey) { ToggleAutoList(); return; }
             if (row.Key == MoreKey)
             {
                 _showAllLocations = !_showAllLocations;
@@ -123,6 +190,8 @@ namespace Derafsh.Client
         private void ChooseLocation(string key)
         {
             string old = Locations.Selected;
+            bool wasList = AutoList.On;
+            AutoList.Clear();
             Locations.Selected = key;
             // مکان برای انتخاب خودکاره؛ سروری که کاربر دستی زده بود کنار می‌ره
             bool wasManual = !_autoServer;
@@ -130,7 +199,7 @@ namespace Derafsh.Client
             ConnectionGuard.Pinned = false;
             MarkRows(null);
             if (!isConnected) _currentServer = null;
-            if (key == old && !wasManual) { RefreshLocationChips(); return; }
+            if (key == old && !wasManual && !wasList) { RefreshLocationChips(); return; }
 
             LoadConfigs();   // لیست آنلاین فقط همین مکان
             RefreshLocationChips();

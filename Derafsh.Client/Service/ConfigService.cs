@@ -133,6 +133,17 @@ namespace Derafsh.Client.Services
             catch { return false; }
         }
 
+        // اسم سرور کانفیگ پشت کلودفلر (مثلاً سرور شخصی، workers.dev)، اگر آدرسش اسم است نه IP؛ وگرنه null
+        public static string? CloudflareName(string link)
+        {
+            try
+            {
+                string? address = (string?)CloudflareTarget(Outbound(link.Split('#')[0].Trim()))?["address"];
+                return address == null || System.Net.IPAddress.TryParse(address.Trim('[', ']'), out _) ? null : address;
+            }
+            catch { return null; }
+        }
+
         // سرور مقصد (خود settings، که address داره) اگه این کانفیگ از کلودفلر رد می‌شه؛ وگرنه null
         private static JsonObject? CloudflareTarget(JsonObject outbound)
         {
@@ -176,8 +187,9 @@ namespace Derafsh.Client.Services
         // cleanIp: برای همین یه کانفیگ به‌جای CleanIp؛ "" یعنی بدون آی‌پی تمیز (اسکنر آی‌پی تمیز، که با هر IP جدا تست می‌کنه)
         // sites: لیست سایت‌های خود کاربر (تنظیمات، SiteRouting)؛ فقط اتصال اصلی، نه تست‌ها
         // openIp و decoy: راه باز کلودفلر روی همراه اول (OpenRoute)؛ آی‌پی تمیز خود کاربر جلوتر از openIp است
+        // nameIp: IP واقعی سروری که اسمش پشت کلودفلر است (OpenRoute.NameIpAsync)
         public string GenerateXrayConfig(string link, int localPort = 10809, bool iranDirect = false, bool fragment = false, string? cleanIp = null,
-                                         SiteRules? sites = null, string? openIp = null, string? decoy = null)
+                                         SiteRules? sites = null, string? openIp = null, string? decoy = null, string? nameIp = null)
         {
             if (string.IsNullOrEmpty(link)) throw new FormatException("Link empty");
             link = link.Trim();
@@ -186,8 +198,10 @@ namespace Derafsh.Client.Services
             string? clean = cleanIp ?? CleanIp;
             var behindCloudflare = CloudflareTarget(outbound);
             if (!string.IsNullOrEmpty(clean) && behindCloudflare != null) behindCloudflare["address"] = clean;
+            else if (!string.IsNullOrEmpty(nameIp) && behindCloudflare != null) behindCloudflare["address"] = nameIp;
             if (!fragment) DropLinkFragment(outbound);
-            bool useFragment = fragment && FragmentFits(outbound);
+            // راه باز همراه اول (decoy پایین) جلوتر است: تکه‌تکه کردن آنجا اصلاً وصل نمی‌شد (تست روی گوشی، ۱ ژانویه ۲۰۲۷: ۰ از ۴)
+            bool useFragment = fragment && FragmentFits(outbound) && (decoy == null || behindCloudflare == null);
             if (useFragment)
             {
                 // اتصال تا سرور از راه خروجی «fragment» زده می‌شه؛ keep-alive هم همون‌جا (سوکت مال اونه)

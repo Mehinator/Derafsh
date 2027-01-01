@@ -13,6 +13,9 @@ void Check(bool ok, string msg)
 }
 if (args.Contains("warp")) { await WarpTests.RunAsync(Check); Console.WriteLine("Passed " + passed); return; }   // only this part, in seconds
 
+// The provider's DNS gives a fake address for *.workers.dev: the config must carry a real Cloudflare IP
+Check((await SessionConfig.BuildAsync("vless://a@x.workers.dev:443", 1)).Contains("104.16.0.9"), "a personal server gets a real address, not the provider's fake one");
+Check(!(await SessionConfig.BuildAsync("vless://a@example.org:443", 1)).Contains("104.16.0.9"), "other servers keep their own address");
 await OwnServerTests.RunAsync(Check, File.ReadAllText("Derafsh.Client/Resources/Raw/own_server.js"));
 if (args.Contains("own")) return;   // dotnet run --project tools/GuardTests -- own
 
@@ -166,6 +169,22 @@ foreach (var mode in new[] { "down", "resumed", "slow", "video", "manual", "pinn
     await guard.SwitchToNextAsync(mode is "resumed" or "pinned" or "network" or "concurrent" ? "down" : mode == "badSpare" ? "video" : mode, before: 0);
     Check(switches == (mode is "down" or "manual" or "concurrent" ? 1 : 0), mode + " restarts=" + switches);
 }
+// "Automatic from this list": spares come only from the user's own list, also with the page closed
+ConnectionGuard.Pinned = false;
+Check(AutoList.Allows("https://other.invalid"), "no list chosen: every server allowed");
+AutoList.Choose("personal", "p", new[] { "https://example.invalid", "https://mine.invalid#name" });
+Check(AutoList.Allows("https://mine.invalid#other-name") && !AutoList.Allows("https://other.invalid"), "only the chosen list, whatever the server is called");
+foreach (var spares in new[] { 1, 0 })
+{
+    if (spares == 0) AutoList.Choose("personal", "p", new[] { "https://example.invalid" });
+    string? went = null;
+    XrayProc.OnProbe = null;
+    using var guard = new ConnectionGuard(s => { went = s.Link; return Task.FromResult(true); }, () => "https://example.invalid", () => (0L, 0L));
+    await guard.SwitchToNextAsync("down", before: 0);
+    Check(went == (spares == 1 ? "https://mine.invalid#name" : null), "guard stays inside the list, spares=" + spares + " went=" + went);
+}
+AutoList.Clear();
+Check(!AutoList.On && AutoList.Links.Count == 0 && AutoList.Allows("https://other.invalid"), "list choice cleared");
 ConnectionGuard.Pinned = false;
 ConnectionGuard.WritePool(new[]
 {
@@ -588,13 +607,15 @@ namespace Derafsh.Client
         public static Preferences Default = new();
         public bool Get(string s, bool d) => d;
         public void Set(string s, bool d) { }
-        public string Get(string s, string d) => d;
-        public void Set(string s, string d) { }
+        private readonly Dictionary<string, string> _texts = new();
+        public string Get(string s, string d) => _texts.GetValueOrDefault(s, d);
+        public void Set(string s, string d) => _texts[s] = d;
     }
     class Locations
     {
         public static string Selected => "";
         public static bool Matches(string a, string b) => true;
+        public static bool Matches(string a) => true;
     }
     class FileSystem
     {
@@ -605,7 +626,7 @@ namespace Derafsh.Client
     class SiteRouting { public static object? Rules => null; }
     class WarpRoute { public static string? Link { get; set; } public static bool IsWarp(string? l) => l != null && l.StartsWith("warp://"); public static System.Text.Json.Nodes.JsonObject Outbound(bool test) => new(); }
     class AppBypass { public static bool IranDirect => false; }
-    class OpenRoute { public const string DecoyName = "decoy.example"; public static bool Needed, Found = true; public static Task<string?> IpAsync() => Task.FromResult<string?>(Needed && Found ? "1.1.1.1" : null); }
+    class OpenRoute { public const string DecoyName = "decoy.example"; public static Task<string?> NameIpAsync(string name) => Task.FromResult<string?>("104.16.0.9"); public static bool Needed, Found = true; public static Task<string?> IpAsync() => Task.FromResult<string?>(Needed && Found ? "1.1.1.1" : null); }
 }
 namespace Derafsh.Client.Services
 {
@@ -615,9 +636,10 @@ namespace Derafsh.Client.Services
         public static HashSet<string> CdnDomains = new();
         public static Func<System.Text.Json.Nodes.JsonObject>? Warp;
         public static string? CleanIp;
+        public static string? CloudflareName(string link) => link.Contains("workers.dev") ? "x.workers.dev" : null;
         public static List<string> IranIpRanges = new();
-        public string GenerateXrayConfig(string link, int port, bool direct, bool fragment, string? ip, object? sites, string? openIp = null, string? decoy = null)
-            => link.StartsWith("warp://") ? """{"outbounds":[{"tag":"proxy","protocol":"wireguard"}]}""" : openIp != null ? """{"outbounds":[{"tag":"proxy","dialMode":"x"}]}""" : """{"outbounds":[{"tag":"proxy"}]}""";
+        public string GenerateXrayConfig(string link, int port, bool direct, bool fragment, string? ip, object? sites, string? openIp = null, string? decoy = null, string? nameIp = null)
+            => nameIp != null && openIp == null ? $$"""{"outbounds":[{"tag":"proxy","address":"{{nameIp}}"}]}""" : link.StartsWith("warp://") ? """{"outbounds":[{"tag":"proxy","protocol":"wireguard"}]}""" : openIp != null ? """{"outbounds":[{"tag":"proxy","dialMode":"x"}]}""" : """{"outbounds":[{"tag":"proxy"}]}""";
         public static System.Text.Json.Nodes.JsonObject FragmentOutbound() => new();
         public Row CreateServerObj(string s, bool x) => new(s, s, s);
         public List<Row> ParseFile(string s, bool x) => new();

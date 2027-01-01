@@ -127,6 +127,8 @@ namespace Derafsh.Client
         {
             if (!force && DateTime.UtcNow - s_detectedAt < TimeSpan.FromMinutes(10)) return;
             string physical = Physical;
+            long sim = physical == "mobile" ? SimAsn() : 0;
+            if (NetworkKey == "unknown") UseSim(sim);   // تا جواب سایت‌ها بیاید
             var (asn, isp) = await LookupAsync("https://ipwho.is/?fields=connection", r =>
                 r.TryGetProperty("connection", out var c) ? (Num(c, "asn"), Str(c, "isp")) : (0, null), token);
             if (token.IsCancellationRequested) return;
@@ -146,11 +148,37 @@ namespace Derafsh.Client
                 Preferences.Default.Set("last_network", NetworkKey);
                 Preferences.Default.Set("last_network_name", NetworkName);
             }
+            else if (UseSim(sim)) { }
             else if (NetworkKey == "unknown")
             {
                 NetworkKey = Preferences.Default.Get("last_network", "unknown");
                 NetworkName = Preferences.Default.Get("last_network_name", "");
             }
+        }
+
+        private static bool UseSim(long asn)
+        {
+            if (asn == 0) return false;
+            NetworkKey = $"AS{asn}";
+            NetworkName = KnownIsps[asn];
+            return true;
+        }
+
+        // اپراتور سیم‌کارتی که اینترنت می‌دهد، از خود گوشی (بدون مجوز و بدون اینترنت). وقتی سایت‌های بالا جواب نمی‌دادند همراه اول
+        // «ناشناس» می‌ماند و OpenRoute روشن نمی‌شد: سرور شخصی وصل می‌شد ولی یوتیوب باز نمی‌شد (گزارش ۳۱ دسامبر ۲۰۲۶).
+        private static long SimAsn()
+        {
+#if ANDROID
+            try
+            {
+                var phone = Android.App.Application.Context.GetSystemService(Android.Content.Context.TelephonyService) as Android.Telephony.TelephonyManager;
+                if (OperatingSystem.IsAndroidVersionAtLeast(24) && Android.Telephony.SubscriptionManager.DefaultDataSubscriptionId is >= 0 and var data)
+                    phone = phone?.CreateForSubscriptionId(data) ?? phone;
+                return phone?.NetworkOperator switch { "43211" => 197207, "43235" => 44244, "43220" => 57218, _ => 0 };
+            }
+            catch { }
+#endif
+            return 0;
         }
 
         private static async Task<(long asn, string? isp)> LookupAsync(string url, Func<JsonElement, (long, string?)> read, CancellationToken token)

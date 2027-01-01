@@ -61,6 +61,9 @@ namespace Derafsh.Client
             bool open = OpenRoute.Needed && cleanIp != "";
             string? openIp = open && clean.Length == 0 && cleanIp == null ? await OpenRoute.IpAsync() : null;
             if (clean.Length > 0 || cleanIp != null || open) LoadCdnDomains();
+            // به DNS اینترنت برای اسم‌های پشت کلودفلر (سرور شخصی) اعتماد نکن
+            string? nameIp = clean.Length > 0 || !string.IsNullOrEmpty(cleanIp) ? null
+                : ConfigService.CloudflareName(link) is { } name ? openIp ?? await OpenRoute.NameIpAsync(name) : null;
             // لیست سایت‌های خود کاربر فقط برای اتصال اصلی؛ با لیست، درخواست‌های خود برنامه از پورت جدا (XrayProc.OwnPort)
             var sites = session ? SiteRouting.Rules : null;
             if (session) XrayProc.OwnPortOpen = sites != null;
@@ -69,7 +72,7 @@ namespace Derafsh.Client
             try
             {
                 json = s_service.GenerateXrayConfig(link, port, iranDirect, FragmentTls, cleanIp, sites, openIp,
-                                                    open && (openIp ?? cleanIp ?? clean).Length > 0 ? OpenRoute.DecoyName : null);
+                                                    open && (openIp ?? cleanIp ?? clean).Length > 0 ? OpenRoute.DecoyName : null, nameIp);
             }
             finally { ConfigService.Warp = null; }
 #if ANDROID

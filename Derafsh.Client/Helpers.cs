@@ -70,6 +70,7 @@ namespace Derafsh.Client
             "testing" => "Gemini: در حال تست…",
             "ok" => "Gemini ✓",
             var s when s.StartsWith("ok:") => $"Gemini ✓ · {s[3..]}",
+            "claude" => "Claude ✗",   // Gemini باز شد، Claude نه
             "region" => "Gemini: محدودیت منطقه",
             var s when s.StartsWith("region:") => $"Gemini ✗ · {s[7..]}",
             "unknown" => "Gemini: نامشخص",
@@ -94,7 +95,7 @@ namespace Derafsh.Client
             var s when s != null && s.StartsWith("ok:") => Good,
             "region" => Warn,
             var s when s != null && s.StartsWith("region:") => Bad,
-            "blocked" or "timeout" or "failed" => Bad,
+            "blocked" or "timeout" or "failed" or "claude" => Bad,
             var s when s != null && s.StartsWith("http:") => Warn,
             _ => Neutral,
         };

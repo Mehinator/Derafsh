@@ -29,6 +29,21 @@ namespace Derafsh.Client
             }
         }
 
+        // IP سروری که با اسمش پشت کلودفلر است. DNS اینترنت ایران برای *.workers.dev آدرس تقلبی 10.10.34.36 می‌دهد و سرور شخصی
+        // «کار نمی‌کند» می‌شد (گزارش ۳۱ دسامبر ۲۰۲۶)، جز روی همراه اول که IpAsync به کار می‌رود. هر IP کلودفلر از روی SNI به
+        // همان سرور می‌رسد، پس وقتی جواب DNS مال کلودفلر نیست، یکی از IPهای خودمان. null یعنی اسم دست نخورد.
+        public static async Task<string?> NameIpAsync(string name)
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                var found = (await System.Net.Dns.GetHostAddressesAsync(name, System.Net.Sockets.AddressFamily.InterNetwork, cts.Token)).FirstOrDefault(ConfigService.IsCloudflareIp);
+                if (found != null) return found.ToString();
+            }
+            catch { }
+            return await IpAsync();
+        }
+
         private static async Task<string?> PickAsync()
         {
             var answers = await Task.WhenAll(Ips.Select(ip => CleanIpScanner.HandshakeAsync(System.Net.IPAddress.Parse(ip), CancellationToken.None)));

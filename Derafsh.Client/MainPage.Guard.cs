@@ -43,7 +43,8 @@ namespace Derafsh.Client
             {
                 // سرور قبلی دیگه خودکار انتخاب نمی‌شه؛ فقط قطعی واقعی توی حافظه‌ی این اینترنت «بد» ثبت می‌شه
                 // (اینترنت عوض شده: سرور قبلی خراب نبود، فقط مال اینترنت قبلی بود)
-                if (reason != ConnectionGuard.ReasonNetwork)
+                // لیست کوتاه خود کاربر: «تعویض سرور» یعنی بعدی، نه اینکه این یکی خراب است
+                if (reason != ConnectionGuard.ReasonNetwork && !(AutoList.On && reason == ConnectionGuard.ReasonManual))
                 {
                     _pingCache[_currentServer.Config] = NoReply;
                     foreach (var x in RowsOf(_currentServer.Config)) x.Ping = NoReply;

@@ -394,10 +394,10 @@
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">
                             <VerticalStackLayout Style="{StaticResource RowText}">
                                 <VerticalStackLayout.GestureRecognizers><TapGestureRecognizer Tapped="OnGeminiLabelTapped" /></VerticalStackLayout.GestureRecognizers>
-                                <Label Text="فقط سرورهایی که Gemini را باز می‌کنند" Style="{StaticResource RowTitle}" />
-                                <Label Text="هوش مصنوعی گوگل؛ سرورهای کمتری می‌مانند" Style="{StaticResource RowHint}" />
+                                <Label Text="فقط سرورهای Gemini و Claude" Style="{StaticResource RowTitle}" />
+                                <Label Text="دو هوش مصنوعی؛ سرورهای کمتری می‌مانند" Style="{StaticResource RowHint}" />
                             </VerticalStackLayout>
-                            <Switch Grid.Column="1" Style="{StaticResource RowSwitch}" x:Name="GeminiCheck" Toggled="OnGeminiOptionChanged" SemanticProperties.Description="فقط سرورهایی که Gemini، هوش مصنوعی گوگل، را باز می‌کنند" />
+                            <Switch Grid.Column="1" Style="{StaticResource RowSwitch}" x:Name="GeminiCheck" Toggled="OnGeminiOptionChanged" SemanticProperties.Description="فقط سرورهایی که Gemini و Claude را باز می‌کنند" />
                         </Grid>
                         <BoxView Style="{StaticResource RowDivider}" />
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="10,0">

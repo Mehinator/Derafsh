@@ -416,9 +416,9 @@ namespace Derafsh.Client
                 $"اینترنت: {network}",
                 $"لیست: {cloud.Count} کانفیگ{ListAgeSuffix()}",
                 $"روی این اینترنت: {tested} تست شد، {working} سالم" + (_discovering ? " (تست در جریان است)" : ""),
-                $"مکان: {(Locations.Selected.Length == 0 ? "خودکار" : Locations.Describe(Locations.Selected))}",
+                $"مکان: {(AutoList.On ? "خودکار از یک لیست خودم" : Locations.Selected.Length == 0 ? "خودکار" : Locations.Describe(Locations.Selected))}",
                 $"وضعیت: {(isConnected ? "وصل" + (_currentServer != null ? " به " + _currentServer.City : "") : "وصل نیست")}",
-                $"فقط Gemini: {(RequireGemini ? "روشن" : "خاموش")}{(isConnected && CurrentLink() is { } now && _geminiCache.TryGetValue(now, out var gemini) ? $" · سرور فعلی: {gemini}" : "")}",
+                $"فقط Gemini و Claude: {(RequireGemini ? "روشن" : "خاموش")}{(isConnected && CurrentLink() is { } now && _geminiCache.TryGetValue(now, out var gemini) ? $" · سرور فعلی: {gemini}" : "")}",
                 $"تکه‌تکه کردن TLS: {(SessionConfig.FragmentTls ? "روشن" : "خاموش")}",
                 $"آی‌پی تمیز کلودفلر: {(SessionConfig.CleanIp.Length > 0 ? "دارد" : "ندارد")}",
                 $"سایت‌ها: {DescribeSites()}",
@@ -464,12 +464,14 @@ namespace Derafsh.Client
             LoadConfigs();
             RefreshLocationChips();   // بعد از LoadConfigs، با شمارش‌های همین لیست
             StartLocationScan();
-            if (_currentList != ListOnline) _ = TestRowsAsync(onlyUntested: true);
+            // همین لیست، همین الان در DiscoverAsync تست می‌شود (خودکار از همین لیست)
+            if (_currentList != ListOnline && !(_discovering && _scanOfOwnList && !isConnected && AutoList.Key == _currentList)) _ = TestRowsAsync(onlyUntested: true);
             if (_currentList.StartsWith(SubPrefix)) _ = RefreshSubscriptionsAsync();
         }
 
         private void LoadConfigs()
         {
+            SyncAutoList();
             string? keep = _currentServer?.Config;
             ServerGroups.Clear();
             _onlineGroup = null;
@@ -529,7 +531,7 @@ namespace Derafsh.Client
                 ListOnline when _isUpdating => ("در حال تست سرورها روی اینترنت شما…", "اول جدیدترین کانفیگ‌ها دانلود می‌شوند. سرورهایی که جواب بدهند اینجا می‌آیند، سریع‌ترین بالا."),
                 ListOnline when _discoveryDone && !_discovering && Locations.Selected.Length > 0 =>
                     ($"در {Locations.Describe(Locations.Selected)} فعلاً سروری روی این اینترنت جواب نداد", "در صفحه‌ی اصلی مکان دیگری انتخاب کنید، یا دکمه‌ی تازه کردن را بزنید."),
-                ListOnline when _discovering || (!_discoveryDone && File.Exists(CloudPath)) => ("در حال تست سرورها روی اینترنت شما…", "سرورهایی که جواب بدهند اینجا می‌آیند، سریع‌ترین بالا."),
+                ListOnline when (_discovering && !_scanOfOwnList) || (!_discoveryDone && File.Exists(CloudPath)) => ("در حال تست سرورها روی اینترنت شما…", "سرورهایی که جواب بدهند اینجا می‌آیند، سریع‌ترین بالا."),
                 ListOnline when !File.Exists(CloudPath) => ("هنوز لیستی دانلود نشده", "دکمه‌ی تازه کردن بالای همین صفحه را بزنید."),
                 ListOnline => ("فعلاً هیچ سروری روی این اینترنت جواب نداد", NoServerText("چند دقیقه‌ی دیگر خودکار با لیست تازه دوباره امتحان می‌شود؛ یا دکمه‌ی تازه کردن را بزنید.")),
                 _ => ("این لیست خالی است", "یک لیست دیگر انتخاب کنید."),
@@ -898,7 +900,7 @@ namespace Derafsh.Client
         private async void OnRowMoreClicked(object sender, EventArgs e)
         {
             if (sender is not Button { CommandParameter: Server s }) return;
-            const string Connect = "اتصال به همین سرور", Test = "تست سرعت و پینگ", Gemini = "بررسی Gemini", ShareIt = "اشتراک: QR و لینک",
+            const string Connect = "اتصال به همین سرور", Test = "تست سرعت و پینگ", Gemini = "بررسی Gemini و Claude", ShareIt = "اشتراک: QR و لینک",
                          Delete = "حذف از این لیست";
             string move = MovesFromHere ? "انتقال به لیست دیگر" : "افزودن به لیست من";
             string star = s.IsFavorite ? "برداشتن ستاره" : "ستاره (همیشه اول لیست)";
@@ -985,6 +987,7 @@ namespace Derafsh.Client
             MarkRows(s.Config);
             _currentServer = s;
             UpdateHome();
+            if (_currentList != ListOnline) RefreshLocationChips();   // «خودکار از همین لیست» دیگر روشن نیست
         }
 
         private void OnAutoServerClicked(object sender, EventArgs e)
@@ -996,6 +999,7 @@ namespace Derafsh.Client
             else MiniStateLabel.Text = ConnectedText();
             UpdateHome();
             StatusLabel.Text = "";
+            if (_currentList != ListOnline) RefreshLocationChips();
             _geminiMove++;
             if (isConnected && RequireGemini && !_connecting) _ = MoveToGeminiAsync();
         }
@@ -1077,15 +1081,15 @@ namespace Derafsh.Client
             if (link == null) return;
             int move = _geminiMove;
             bool Stale() => move != _geminiMove || !isConnected || _connecting || CurrentLink() != link;
-            const string checking = "بررسی Gemini روی همین سرور…";
+            const string checking = "بررسی Gemini و Claude روی همین سرور…";
             StatusLabel.Text = checking;
             await TestGemini(link);
             if (StatusLabel.Text == checking) StatusLabel.Text = "";
             if (Stale()) return;
-            if (IsGeminiOk(_geminiCache.GetValueOrDefault(link))) { StatusLabel.Text = "Gemini روی همین سرور باز می‌شود."; return; }
+            if (IsGeminiOk(_geminiCache.GetValueOrDefault(link))) { StatusLabel.Text = "Gemini و Claude روی همین سرور باز می‌شوند."; return; }
             if (!_autoServer)
             {
-                StatusLabel.Text = $"{Q(_currentServer?.City)} نمی‌تواند Gemini را باز کند. «برگشت به سرور خودکار» را بزنید.";
+                StatusLabel.Text = $"{Q(_currentServer?.City)} Gemini یا Claude را باز نمی‌کند. «برگشت به سرور خودکار» را بزنید.";
                 return;
             }
             Server? better = null;
@@ -1096,7 +1100,7 @@ namespace Derafsh.Client
                 if (gen == _discoverGen) break;
             }
             if (Stale()) return;
-            if (better == null) { StatusLabel.Text = "فعلاً سروری پیدا نشد که Gemini را باز کند؛ روی همین سرور می‌مانید."; return; }
+            if (better == null) { StatusLabel.Text = "فعلاً سروری پیدا نشد که Gemini و Claude را باز کند؛ روی همین سرور می‌مانید."; return; }
             Disconnect();
             await Task.Delay(500);
             if (!isConnected && !_connecting) OnConnectButtonClicked(this, EventArgs.Empty);   // نتیجهٔ تست مانده؛ همان را برمی‌دارد
@@ -1109,7 +1113,7 @@ namespace Derafsh.Client
             AutoServerButton.IsVisible = manual;
             string selected = Locations.Selected;
             LocationTitleLabel.IsVisible = !manual;   // سرور دستی رو خط بالایی (ConnDetailLabel) همین الان نشون می‌ده
-            LocationTitleLabel.Text = selected.Length == 0 ? "مکان: خودکار، هر کشوری"
+            LocationTitleLabel.Text = AutoList.On ? $"خودکار از لیست {Q(AutoList.Name)}" : selected.Length == 0 ? "مکان: خودکار، هر کشوری"
                 : $"مکان: {Locations.Flag(Locations.Split(selected).cc)} {Locations.Describe(selected)}".Replace("  ", " ");
             if (!isConnected && !_connecting) SetConnState(ConnState.Disconnected);
         }
@@ -1201,7 +1205,7 @@ namespace Derafsh.Client
                 default:
                     text = "اتصال"; stateText = "وصل نیستید";
                     detail ??= DisconnectedDetail();
-                    mini = _autoServer || _currentServer == null ? "وصل نیستید · سرور خودکار" : $"وصل نیستید · {Q(_currentServer.City)}";
+                    mini = _autoServer || _currentServer == null ? $"وصل نیستید · {(AutoList.On ? Q(AutoList.Name) : "سرور خودکار")}" : $"وصل نیستید · {Q(_currentServer.City)}";
                     break;
             }
 
@@ -1239,8 +1243,8 @@ namespace Derafsh.Client
         {
             if (!_autoServer && _currentServer != null)
                 return $"سرور انتخابی شما: {Q(_currentServer.City)}";
-            string where = Locations.Selected.Length > 0 ? $" در {Locations.Describe(Locations.Selected)}" : "";
-            return RequireGemini ? $"سریع‌ترین سروری{where} که Gemini را باز کند انتخاب می‌شود" : $"سریع‌ترین سرور{where} خودکار انتخاب می‌شود";
+            string where = AutoList.On ? " همین لیست" : Locations.Selected.Length > 0 ? $" در {Locations.Describe(Locations.Selected)}" : "";
+            return RequireGemini ? $"سریع‌ترین سروری{where} که Gemini و Claude را باز کند انتخاب می‌شود" : $"سریع‌ترین سرور{where} خودکار انتخاب می‌شود";
         }
 
         private async void OnConnectButtonClicked(object sender, EventArgs e)
@@ -1339,6 +1343,8 @@ namespace Derafsh.Client
             SetConnState(ConnState.Finding);
             var sw = Stopwatch.StartNew();
             bool retested = false;
+            // آخرین تست مال لیست دیگری بود (آنلاین یا لیست خود کاربر)
+            if (AutoList.On && !_scanOfOwnList) _ = DiscoverAsync(fresh: false);
             while (!_cancelFind)
             {
                 var working = WorkingServers().Where(s => !GaveUpOn(s.Config)).OrderBy(s => _videoSkipped.Contains(s.Config)).ToList();
@@ -1350,6 +1356,12 @@ namespace Derafsh.Client
                 {
                     SetConnState(ConnState.Finding, "فقط سرورهای کند جواب داده‌اند؛ دنبال یک سرور سریع‌تر…");
                     await Task.Delay(700);
+                    continue;
+                }
+                // لیست خود کاربر کوتاه است: چند ثانیه صبر تا بهترین‌شان معلوم شود، نه اولین جواب
+                if (working.Any() && AutoList.On && _discovering && !_firstStageDone && sw.Elapsed < TimeSpan.FromSeconds(5))
+                {
+                    await Task.Delay(300);
                     continue;
                 }
                 // نتیجه‌ها یکی‌یکی می‌رسن؛ اولین سرور سالم اگه برای ویدیو کنده یا یوتیوب رو باز نمی‌کنه، تا ۱۵ ثانیه صبر برای یه بهتر.
@@ -1364,11 +1376,11 @@ namespace Derafsh.Client
                 {
                     if (!RequireGemini) return working.First();
                     int gen = _discoverGen;
-                    string location = Locations.Selected;
+                    string scope = AutoScope;
                     var withGemini = await FirstWithGeminiAsync(working);
                     if (_cancelFind) break;   // لغو: نه پیغام «پیدا نشد»
                     // وسط کار مکان، اینترنت یا خود گزینه عوض شد: از نو
-                    if (gen != _discoverGen || location != Locations.Selected || !RequireGemini) continue;
+                    if (gen != _discoverGen || scope != AutoScope || !RequireGemini) continue;
                     if (withGemini != null) return withGemini;
                 }
                 bool searching = _discovering || _isUpdating;
@@ -1382,6 +1394,22 @@ namespace Derafsh.Client
                 if (!searching && !retested && !working.Any()) { retested = true; _ = DiscoverAsync(fresh: true); searching = true; }
                 if (!searching || sw.Elapsed > TimeSpan.FromMinutes(3))
                 {
+                    if (AutoList.On && !working.Any())
+                    {
+                        if (!await DisplayAlertAsync("سروری جواب نداد", $"از لیست {Q(AutoList.Name)} فعلاً سروری روی این اینترنت جواب نداد. از سرورهای آنلاین وصل شود؟", "وصل شود", "لغو"))
+                        {
+                            StatusLabel.Text = "";
+                            return null;
+                        }
+                        AutoList.Clear();
+                        UpdateHome();
+                        RefreshLocationChips();
+                        _ = DiscoverAsync(fresh: false);
+                        SetConnState(ConnState.Finding);
+                        sw.Restart();
+                        retested = false;
+                        continue;
+                    }
                     // توی مکان انتخابی هیچی جواب نداد: کل همون کشور، یا هر کشوری
                     string selected = Locations.Selected;
                     if (selected.Length > 0 && !(RequireGemini && working.Any()))
@@ -1403,7 +1431,7 @@ namespace Derafsh.Client
                     }
                     await DisplayAlertAsync("سرور مناسبی پیدا نشد",
                         RequireGemini && working.Any()
-                            ? "سرورهایی که روی این اینترنت جواب می‌دهند Gemini را باز نکردند. تیک Gemini را بردارید، یا کمی بعد دوباره امتحان کنید."
+                            ? "سرورهایی که روی این اینترنت جواب می‌دهند Gemini و Claude را باز نکردند. این گزینه را در تنظیمات خاموش کنید، یا کمی بعد دوباره امتحان کنید."
                             : NoServerText("فعلاً هیچ سروری روی این اینترنت جواب نداد. کمی بعد دوباره «اتصال» را بزنید؛ لیست هر ۲ ساعت تازه می‌شود."),
                         "باشه");
                     return null;
@@ -1416,7 +1444,7 @@ namespace Derafsh.Client
 
         private Server? BestSlowServer()
         {
-            string? link = _slowCache.Where(x => Locations.Matches(x.Key) && !GaveUpOn(x.Key)).OrderByDescending(x => x.Value.received).ThenBy(x => x.Value.ping)
+            string? link = _slowCache.Where(x => AutoList.Allows(x.Key) && !GaveUpOn(x.Key)).OrderByDescending(x => x.Value.received).ThenBy(x => x.Value.ping)
                                      .Select(x => x.Key).FirstOrDefault();
             return link == null ? null : AllServers.FirstOrDefault(x => x.Config == link) ?? NewServer(link);
         }
@@ -1431,7 +1459,7 @@ namespace Derafsh.Client
             // سرعت مهم‌تر از پینگه (ویدیو با سرعت کم وسطش می‌ایسته)؛ بعد اون‌هایی که روی همین اینترنت قبلاً خوب بودن؛ بعد پینگ
             return configs.Distinct()
                 .Where(c => _pingCache.TryGetValue(c, out var p) && p is > 0 and < NoReply)
-                .Where(c => anyLocation || Locations.Matches(c))
+                .Where(c => anyLocation || AutoList.Allows(c))
                 .Where(c => !WarpRoute.IsWarp(c) || WarpRoute.Link != null)
                 .OrderBy(c => NoYouTube.Contains(c))   // یوتیوب رو باز نمی‌کنه: ویدیو پخش نمی‌شه
                 .ThenBy(c => SpeedBucket(_speedCache.GetValueOrDefault(c, -1)))
@@ -1559,7 +1587,7 @@ namespace Derafsh.Client
 #endif
 
                 if (_cancelSignal.Task.IsCompleted) throw new System.OperationCanceledException();
-                if (_autoServer && !Locations.Matches(target.Config)) throw new DeviceException("مکان عوض شد؛ دوباره «اتصال» را بزنید.");   // وسط وصل شدن: تلاش بعدی همان مکان تازه
+                if (_autoServer && !AutoList.Allows(target.Config)) throw new DeviceException("مکان عوض شد؛ دوباره «اتصال» را بزنید.");   // وسط وصل شدن: تلاش بعدی همان مکان تازه
                 isConnected = true;
                 Preferences.Default.Set("connected_name", target.City);
 #if ANDROID

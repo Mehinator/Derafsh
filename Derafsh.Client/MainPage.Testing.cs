@@ -70,15 +70,33 @@ namespace Derafsh.Client
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36");
                 client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+                var claude = ClaudeRefusesAsync(client, cts.Token);
+                _ = claude.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
                 using var res = await client.GetAsync("https://gemini.google.com/", HttpCompletionOption.ResponseHeadersRead, cts.Token);
                 // کد کشوری که گوگل می‌بینه وسط صفحه‌ست (حدود ۸۰۰ کیلوبایت)؛ کل صفحه خونده می‌شه
                 string body = await ReadStartAsync(res.Content, 3 * 1024 * 1024, cts.Token);
                 result = ClassifyGemini(res.StatusCode, body);
+                if (IsGeminiOk(result) && await claude) result = "claude";
             }
             catch (OperationCanceledException) { result = "timeout"; }
             catch { result = "failed"; }
             finally { StopTestXray(proc, port, configPath); }
             SetGemini(config, result);
+        }
+
+        // Claude از بعضی سرورها جواب ۴۰۳ می‌دهد (کشور پشتیبانی‌نشده)، حتی وقتی بقیه‌ی سایت‌ها باز می‌شوند (۱ ژانویه ۲۰۲۷، ویندوز).
+        // این آدرس بدون کلید: ۴۰۱ یعنی باز است، ۴۰۳ یعنی رد شده (از اینترنت مستقیم ایران هم همین ۴۰۳)
+        private static async Task<bool> ClaudeRefusesAsync(HttpClient client, CancellationToken token)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    using var res = await client.GetAsync("https://api.anthropic.com/v1/models", HttpCompletionOption.ResponseHeadersRead, token);
+                    return res.StatusCode == System.Net.HttpStatusCode.Forbidden;
+                }
+                catch (HttpRequestException) when (attempt == 1) { }
+            }
         }
 
         private void SetGemini(string config, string status)
@@ -122,8 +140,8 @@ namespace Derafsh.Client
         private async Task<Server?> FirstWithGeminiAsync(List<Server> working)
         {
             int generation = _discoverGen;
-            string location = Locations.Selected;
-            bool Stale() => _cancelFind || generation != _discoverGen || location != Locations.Selected || !RequireGemini;
+            string scope = AutoScope;
+            bool Stale() => _cancelFind || generation != _discoverGen || scope != AutoScope || !RequireGemini;
             bool KnownGood(Server s) => _geminiCache.TryGetValue(s.Config, out var g) && IsGeminiOk(g);
             foreach (var batch in working.Take(12).Chunk(3))
             {
@@ -131,7 +149,7 @@ namespace Derafsh.Client
                 var untested = batch.Where(s => !_geminiCache.TryGetValue(s.Config, out var state) || state == "testing").ToList();
                 if (untested.Count > 0)
                 {
-                    string progress = $"بررسی Gemini روی {Fa(untested.Count)} سرور…";
+                    string progress = $"بررسی Gemini و Claude روی {Fa(untested.Count)} سرور…";
                     StatusLabel.Text = progress;
                     try { await Task.WhenAll(untested.Select(s => TestGemini(s.Config))); }
                     finally { if (StatusLabel.Text == progress) StatusLabel.Text = ""; }
@@ -242,6 +260,7 @@ namespace Derafsh.Client
         {
             if (config.StartsWith("vmess://") || config.StartsWith("hysteria2://") || config.StartsWith("hy2://") || WarpRoute.IsWarp(config)) return true;
             if (config.StartsWith("ss://") && !config.Split('#')[0].Contains('@')) return true;   // ss قدیمی: آدرس داخل base64
+            if (Services.ConfigService.CloudflareName(config) != null) return true;   // اسم پشت کلودفلر: DNS ایران آدرس تقلبی می‌دهد (OpenRoute.NameIpAsync)
             if (!Uri.TryCreate(config, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host)) return true;
             // حالت تونل ویندوز: DNS ویندوز از داخل VPN می‌ره؛ اگه اتصال افتاده باشه، اسم هیچ سروری پیدا نمی‌شد و سرور تازه‌ای
             // پیدا نمی‌شد. سرورهای اسم‌دار مستقیم با xray تست می‌شن (که DNS خود دستگاه رو مستقیم می‌پرسه)
@@ -271,7 +290,7 @@ namespace Derafsh.Client
                 if (_currentList == ListOnline)
                 {
                     if (!File.Exists(CloudPath) || DateTime.Now - File.GetLastWriteTime(CloudPath) > TimeSpan.FromMinutes(15)) _listDownloadFailed = !await DownloadFreshListAsync();
-                    await DiscoverAsync(fresh: true);
+                    await DiscoverAsync(fresh: true, online: true);
                     if (_listDownloadFailed) await FetchListThroughServerAsync();
                     ResortList();
                     UpdateOnlineHeader();
@@ -415,9 +434,13 @@ namespace Derafsh.Client
             if (_autoServer && !RequireGemini)
             {
                 string? current = CurrentLink();
-                cloud ??= _configService.ParseFile(CloudPath, false).Select(s => s.Config).Distinct().Where(Locations.Matches);
-                if (Locations.Selected.Length == 0 && WarpRoute.Link is { } warp) cloud = cloud.Prepend(warp);
-                if (OwnServerLink() is { } own) cloud = cloud.Prepend(own).Distinct();
+                if (AutoList.On) cloud = AutoList.Links;
+                else
+                {
+                    cloud ??= _configService.ParseFile(CloudPath, false).Select(s => s.Config).Distinct().Where(Locations.Matches);
+                    if (Locations.Selected.Length == 0 && WarpRoute.Link is { } warp) cloud = cloud.Prepend(warp);
+                    if (OwnServerLink() is { } own) cloud = cloud.Prepend(own).Distinct();
+                }
                 known = cloud.Where(c => c != current && NetworkHistory.Score(c) > 0 && NetworkHistory.LastSpeed(c) >= OkSpeed)
                              .OrderByDescending(NetworkHistory.Score).Take(8)
                              .Select(c => new ConnectionGuard.Candidate(_configService.CreateServerObj(c, false)?.City ?? "", c, NetworkHistory.LastSpeed(c)))
@@ -469,8 +492,11 @@ namespace Derafsh.Client
 
         // fresh: نتیجه‌های قبلی کانفیگ‌های آنلاین پاک می‌شن و همه از نو تست می‌شن («تست دوباره»)
         // allLocations: کل لیست، همه‌ی مکان‌ها و تا ته (صفحه‌ی «مکان سرور» تا فقط مکان‌های سالم رو نشون بده)
-        private async Task DiscoverAsync(bool fresh, bool allLocations = false)
+        // online: لیست آنلاین، حتی وقتی «خودکار از همین لیست» روشن است (صفحه‌ی لیست آنلاین باز است)
+        private async Task DiscoverAsync(bool fresh, bool allLocations = false, bool online = false)
         {
+            SyncAutoList();
+            bool ownList = _scanOfOwnList = AutoList.On && !allLocations && !online;
             _discoveryCts?.Cancel();
             _discoveryCts?.Dispose();
             var discovery = _discoveryCts = new CancellationTokenSource();
@@ -479,9 +505,10 @@ namespace Derafsh.Client
             int gen = ++_discoverGen;   // اجرای قبلی (اگه هنوز در جریانه) دیگه ردیف اضافه نمی‌کنه
             if (allLocations) _fullScanGen = gen;
             var cloud = _configService.ParseFile(CloudPath, false).Select(s => s.Config).Distinct().Where(c => allLocations || Locations.Matches(c)).ToList();
-            string? own = OwnServerLink();
+            if (ownList) cloud = AutoList.Links.Distinct().ToList();
+            string? own = ownList ? null : OwnServerLink();
             if (own != null) { cloud.Remove(own); cloud.Insert(0, own); }
-            string? warp = WarpRoute.Link is { } w && (allLocations || Locations.Matches(w)) ? w : null;
+            string? warp = !ownList && WarpRoute.Link is { } w && (allLocations || Locations.Matches(w)) ? w : null;
             if (warp != null) cloud.Insert(own != null ? 1 : 0, warp);
             // یک بار جواب ندادن WARP معمولاً گذراست؛ با هر تست تازه دوباره امتحان شود (نه وسط وصل شدن، که همین الان نشده)
             if (warp != null && !_connecting && _pingCache.GetValueOrDefault(warp) == NoReply) _pingCache.Remove(warp);
@@ -594,7 +621,7 @@ namespace Derafsh.Client
                         // کند هم «جواب داد» ثبت می‌شود تا دفعهٔ بعد جزو ۲۰ تای اول باشد، نه ته صف
                         if (!ok && _slowCache.TryGetValue(config, out var slow)) NetworkHistory.Record(config, true, Math.Min(MinUsefulSpeed - 1, SlowSpeed(slow.received)));
                         else NetworkHistory.Record(config, ok, Math.Max(0, speed));
-                        if (config != own && config != warp) CommunityReports.Add(config, ok, Math.Max(0, speed));   // فقط لیست آنلاین؛ آدرس سرور شخصی هیچ‌وقت
+                        if (!ownList && config != own && config != warp) CommunityReports.Add(config, ok, Math.Max(0, speed));   // فقط لیست آنلاین؛ آدرس سرور شخصی هیچ‌وقت
                         done++;
                         if (ok)
                         {
@@ -602,7 +629,7 @@ namespace Derafsh.Client
                             if (speed >= VideoSpeed) fast++;
                             if (isConnected && _autoServer && speed >= OkSpeed && found <= SparesWhenConnected)
                                 UpdatePool();
-                            if (config != own && Locations.Matches(config)) AddOnlineRow(config);   // سر جای خودش؛ ردیف‌های قبلی آخر کار یک بار دیگر مرتب می‌شوند
+                            if (!ownList && config != own && Locations.Matches(config)) AddOnlineRow(config);   // سر جای خودش؛ ردیف‌های قبلی آخر کار یک بار دیگر مرتب می‌شوند
                             if (!_connecting && !isConnected) UpdateHome();
                         }
                         // پس از تأمین زاپاس‌ها دانلودهای باقیمانده را هم متوقف کن.
@@ -640,6 +667,7 @@ namespace Derafsh.Client
                     CommunityReports.Save();
                     if (isConnected) _ = CommunityReports.SendAsync();
                     if (found == 0 && _slowCache.Count > 0 && _currentList == ListOnline) LoadConfigs();   // ردیف سرورهای کند
+                    if (ownList && _currentList != ListOnline) ShowSlowRows(AllServers);
                     ResortList();
                     UpdateOnlineHeader();
                     UpdateEmptyState();
@@ -656,7 +684,7 @@ namespace Derafsh.Client
                     }
                     if (!_isTestingAll && !_connecting && !isConnected) ShowTestSummary();
                     // هیچ سروری جواب نداد (مثلاً گزارش فیبر مخابرات، ۲۰ نوامبر ۲۰۲۶): چند دقیقه بعد با لیست تازه دوباره، خودکار
-                    if (found == 0 && !allLocations && !isConnected && !_connecting) ScheduleRetry();
+                    if (found == 0 && !ownList && !allLocations && !isConnected && !_connecting) ScheduleRetry();
                 }
             }
         }
@@ -798,7 +826,7 @@ namespace Derafsh.Client
             if (_onlineGroup == null) return;
             int n = _onlineGroup.Count(x => x.Ping is > 0 and < NoReply);
             string where = Locations.Selected.Length > 0 ? $"{Locations.Describe(Locations.Selected)}  ·  " : "";
-            _onlineGroup.Name = $"{where}{Fa(n)} سرور سالم{(_discovering ? "  ·  در حال تست…" : "")}";
+            _onlineGroup.Name = $"{where}{Fa(n)} سرور سالم{(_discovering && !_scanOfOwnList ? "  ·  در حال تست…" : "")}";
         }
 
         // نتیجه‌ی تست در خود لیست دیده می‌شود؛ فقط وقتی هیچ‌کدام جواب ندادند خبر می‌دهد

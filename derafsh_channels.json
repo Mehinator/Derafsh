@@ -44,13 +44,13 @@
   },
   "taziyanteam": {
    "added": "2026-12-23",
-   "fails": 4,
+   "fails": 5,
    "name": "taziyanteam",
    "ok_at_check": 16
   },
   "v2ray_alpha": {
    "added": "2026-12-30",
-   "fails": 0,
+   "fails": 1,
    "name": "V2ray_Alpha",
    "ok_at_check": 82
   },

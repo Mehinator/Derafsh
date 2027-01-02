@@ -20,7 +20,7 @@
   },
   "freakconfig": {
    "added": "2026-12-22",
-   "fails": 0,
+   "fails": 1,
    "name": "FreakConfig",
    "ok_at_check": 28
   },
@@ -44,13 +44,13 @@
   },
   "taziyanteam": {
    "added": "2026-12-23",
-   "fails": 5,
+   "fails": 6,
    "name": "taziyanteam",
    "ok_at_check": 16
   },
   "v2ray_alpha": {
    "added": "2026-12-30",
-   "fails": 1,
+   "fails": 2,
    "name": "V2ray_Alpha",
    "ok_at_check": 82
   },
